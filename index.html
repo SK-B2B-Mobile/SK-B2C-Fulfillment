@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>SK B2C Fulfillment v244</title>
+<title>SK B2C Fulfillment v245</title>
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#1A1A3E">
 <meta name="mobile-web-app-capable" content="yes">
@@ -425,6 +425,9 @@ const dur=(s,e,listDate)=>{
   const WS=8*60+30,LS=12*60,LE=13*60,WE=17*60+30;
   const toM=d=>d.getHours()*60+d.getMinutes();
   const dayWork=(sm,em)=>{sm=Math.max(sm,WS);em=Math.min(em,WE);if(em<=sm)return 0;let m=0;if(sm<LS)m+=Math.min(em,LS)-sm;if(em>LE)m+=em-Math.max(sm,LE);return Math.max(0,m);};
+  // ★ v245: 같은 날 안에서 시작·종료된 단계는 영업시간(8:30~17:30) 창으로 자르지 않고 실제 경과시간에서 점심(12~13시)만 뺀다.
+  //   예) 7:32~8:06 피킹이 영업시간 전이라 0분 → "—"로 나오던 것을 34m로. 여러 날에 걸친 단계만 기존 영업시간 규칙 유지.
+  if(start.toDateString()===end.toDateString()){const a=toM(start),b=toM(end);let m=b-a-Math.max(0,Math.min(b,LE)-Math.max(a,LS));if(m<=0)return'—';return m<60?m+'m':Math.floor(m/60)+'h '+(m%60)+'m';}
   let total=0,cur=new Date(start),guard=0;
   while(cur<end&&guard++<400){const y=cur.getFullYear(),mo=cur.getMonth(),d=cur.getDate();const nextDay=new Date(y,mo,d+1,8,30,0);const sm=toM(cur);const em=cur.toDateString()===end.toDateString()?toM(end):WE;total+=dayWork(sm,Math.min(em,WE));cur=nextDay;if(cur>=end)break;}
   if(total<=0)return'—';return total<60?total+'m':Math.floor(total/60)+'h '+(total%60)+'m';
@@ -732,7 +735,7 @@ const TT_NOISE_RE=[
 const TT_RE_DATAROW=/^(.*?)\b([A-Za-z][A-Za-z0-9._]{1,14}(?:-[A-Za-z0-9._]{1,14}){1,3})\b\s*(\$[\d,]+\.\d{2})?\s*(\d{1,4})\s*$/;
 // ★ v130 추가: 아래 App() 안의 자동 업데이트 감지 배너가 참조하는 현재 실행 중인 버전.
 // sed로 버전을 일괄 치환할 때 title/app-ver 배지와 함께 이 값도 같이 바뀜.
-const APP_VERSION='v244';
+const APP_VERSION='v245';
 
 async function ttGetPageLines(page){
   const content=await page.getTextContent();
@@ -4399,7 +4402,7 @@ function App(){
       )
     ),
     h('span',{className:'app-title '+D},'SK B2C Fulfillment'),
-    h('span',{className:'app-ver '+D},'v244'),
+    h('span',{className:'app-ver '+D},'v245'),
     // ★ v90: 현재 이 컴퓨터가 실제로 연결된 웹훅 URL의 끝 8자리를 항상 화면에 표시.
     //   "동기화가 전혀 안 된다"는 문제의 상당수가 URL이 컴퓨터마다 미묘하게 다른 경우라서
     //   (O/0 혼동 등), 메뉴 안 들어가고 스크린샷 한 장으로 두 컴퓨터를 바로 비교 가능하게 함.
