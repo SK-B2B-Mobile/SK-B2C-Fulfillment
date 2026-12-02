@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>SK B2C Fulfillment v248</title>
+<title>SK B2C Fulfillment v249</title>
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#1A1A3E">
 <meta name="mobile-web-app-capable" content="yes">
@@ -754,7 +754,7 @@ const TT_NOISE_RE=[
 const TT_RE_DATAROW=/^(.*?)\b([A-Za-z][A-Za-z0-9._]{1,14}(?:-[A-Za-z0-9._]{1,14}){1,3})\b\s*(\$[\d,]+\.\d{2})?\s*(\d{1,4})\s*$/;
 // ★ v130 추가: 아래 App() 안의 자동 업데이트 감지 배너가 참조하는 현재 실행 중인 버전.
 // sed로 버전을 일괄 치환할 때 title/app-ver 배지와 함께 이 값도 같이 바뀜.
-const APP_VERSION='v248';
+const APP_VERSION='v249';
 
 async function ttGetPageLines(page){
   const content=await page.getTextContent();
@@ -2116,6 +2116,10 @@ function App(){
   //   선택 창 — "⚠ 이슈 등록"(바코드 검색 → PickIssues 모달 연결) 또는
   //   "✅ 이상없이 피킹 완료"(assign에 확인 기록만 남김) 중 선택.
   const [postPickChoiceFor,setPostPickChoiceFor]=useState(null); // 선택 대상 assign
+  // ★ v249: "이슈 등록"을 눌러 이슈 창이 열려 있는 동안의 보류 상태 {a,mode:'end'|'confirm',notes,at,ep}.
+  //   이슈를 1건 이상 등록하고 닫았을 때만 종료/확인이 확정되고, 아무것도 등록하지 않고 닫으면
+  //   확정하지 않은 채 직전 팝업으로 되돌아간다(예전엔 자동으로 "이상없이 종료"가 돼버렸음).
+  const pendingIssueFlow=useRef(null);
   const [showStdBackup,setShowStdBackup]=useState(false); // Official/Moida&Hola 백업 수동 스캔 — 평소엔 접어둠 (ShipStation 자동 연동이 기본)
   // ★ v170 신규: 컴퓨터 한 대를 여러 작업자가 돌아가며 쓰는 공유 스캔 스테이션 대응.
   //   지금까지는 선택한 이름이 localStorage에 영구 저장돼서, 아무도 "변경"을 누르지
@@ -3650,7 +3654,7 @@ function App(){
   const endPickAssignFn=(a0,issueNote,opts)=>{
     const a=(pickAssignsLatest.current.find(x=>x.id===a0.id))||a0; // 최신 상태 기준
     if(a.pickEnd&&!(opts&&opts.force))return; // 이미 종료됨(더블탭/중복 방지)
-    const now=ts();
+    const now=(opts&&opts.at)||ts();
     const u={...a,pickEnd:now,issueNote:issueNote!=null?issueNote:(a.issueNote||'')};
     const patch={pickEnd:u.pickEnd};
     if(opts&&opts.confirm){u.noIssueConfirmedBy=a.worker;u.noIssueConfirmedAt=now;patch.noIssueConfirmedBy=u.noIssueConfirmedBy;patch.noIssueConfirmedAt=u.noIssueConfirmedAt;}
@@ -3694,12 +3698,30 @@ function App(){
     const parts=[];
     if(epForklift)parts.push('Forklift in use');
     if(epOther)parts.push('Other'+(epOtherText.trim()?': '+epOtherText.trim():''));
+    const notes=parts.join(', ');
     setEndPickIssueModal(null);setEpForklift(false);setEpOther(false);setEpOtherText('');
-    endPickAssignFn(a,parts.join(', '),{confirm:true});
     if(withIssue){
+      // 종료는 아직 확정하지 않음 — 버튼을 누른 이 시각만 기억해 두고 이슈 창을 연다.
+      pendingIssueFlow.current={a,mode:'end',notes,at:ts(),ep:{f:epForklift,o:epOther,t:epOtherText}};
       setPiWorker(a.worker);
       setPiAssignId(a.id);
       setPickIssueModalFor({pgNo:a.pgNo,date:a.date});
+    }else{
+      endPickAssignFn(a,notes,{confirm:true});
+    }
+  };
+  // 이슈 창이 닫힐 때 호출: 등록된 이슈 수(count)에 따라 확정 또는 직전 단계로 복귀
+  const finishIssueFlow=count=>{
+    const f=pendingIssueFlow.current; pendingIssueFlow.current=null;
+    if(!f)return;
+    if(count>0){
+      if(f.mode==='end')endPickAssignFn(f.a,f.notes,{confirm:true,at:f.at});
+      else markPickConfirmed(f.a);
+    }else{
+      if(f.mode==='end'){
+        setEpForklift(!!f.ep.f);setEpOther(!!f.ep.o);setEpOtherText(f.ep.t||'');
+        setEndPickIssueModal(f.a);
+      }else setPostPickChoiceFor(f.a);
     }
   };
   // ★ v182~v183: 피킹 종료된 배정 칩을 한 번 더 탭하면 선택 창이 열리고, 확인된
@@ -3724,7 +3746,7 @@ function App(){
   //   등록 모달을 해당 작업자 이름으로 열어줌.
   const choosePickIssue=a=>{
     setPostPickChoiceFor(null);
-    markPickConfirmed(a);
+    pendingIssueFlow.current={a,mode:'confirm'}; // ★ v249: 이슈를 실제로 등록했을 때만 확인 처리
     setPiWorker(a.worker);
     setPiAssignId(a.id); // ★ v196: 지금 완료 처리 중인 "이 배정"에 이슈를 연결
     setPickIssueModalFor({pgNo:a.pgNo,date:a.date});
@@ -4472,7 +4494,7 @@ function App(){
       )
     ),
     h('span',{className:'app-title '+D},'SK B2C Fulfillment'),
-    h('span',{className:'app-ver '+D},'v248'),
+    h('span',{className:'app-ver '+D},'v249'),
     // ★ v90: 현재 이 컴퓨터가 실제로 연결된 웹훅 URL의 끝 8자리를 항상 화면에 표시.
     //   "동기화가 전혀 안 된다"는 문제의 상당수가 URL이 컴퓨터마다 미묘하게 다른 경우라서
     //   (O/0 혼동 등), 메뉴 안 들어가고 스크린샷 한 장으로 두 컴퓨터를 바로 비교 가능하게 함.
@@ -5497,7 +5519,7 @@ function App(){
         const entries=piWorker?allEntries.filter(en=>en.assignId?en.assignId===piAssignId:en.worker===piWorker):allEntries;
         const q=piSearch.trim();
         const matches=q.length>=2?productMaster.filter(p=>p.barcode&&p.barcode.endsWith(q)).slice(0,8):[];
-        const closeModal=()=>{setPickIssueModalFor(null);setPiSearch('');setPiSelected(null);setPiQty(1);setPiReason('');setPiManual(false);setPiManualSku('');setPiManualName('');setPiManualBarcode('');setPiWorker('');setPiAssignId('');setPiEditingId(null);};
+        const closeModal=()=>{finishIssueFlow(pendingIssueFlow.current?entries.length:0);setPickIssueModalFor(null);setPiSearch('');setPiSelected(null);setPiQty(1);setPiReason('');setPiManual(false);setPiManualSku('');setPiManualName('');setPiManualBarcode('');setPiWorker('');setPiAssignId('');setPiEditingId(null);};
         const canAdd=(piSelected||(piManual&&piManualName.trim()))&&piReason&&(+piQty>0);
         const doAdd=()=>{
           const product=piSelected||{sku:piManualSku.trim(),productName:piManualName.trim(),barcode:piManualBarcode.trim()};
