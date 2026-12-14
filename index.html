@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>SK B2C Fulfillment v254</title>
+<title>SK B2C Fulfillment v255</title>
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#1A1A3E">
 <meta name="mobile-web-app-capable" content="yes">
@@ -768,7 +768,7 @@ const TT_NOISE_RE=[
 const TT_RE_DATAROW=/^(.*?)\b([A-Za-z][A-Za-z0-9._]{1,14}(?:-[A-Za-z0-9._]{1,14}){1,3})\b\s*(\$[\d,]+\.\d{2})?\s*(\d{1,4})\s*$/;
 // ★ v130 추가: 아래 App() 안의 자동 업데이트 감지 배너가 참조하는 현재 실행 중인 버전.
 // sed로 버전을 일괄 치환할 때 title/app-ver 배지와 함께 이 값도 같이 바뀜.
-const APP_VERSION='v254';
+const APP_VERSION='v255';
 
 async function ttGetPageLines(page){
   const content=await page.getTextContent();
@@ -4567,7 +4567,7 @@ function App(){
       )
     ),
     h('span',{className:'app-title '+D},'SK B2C Fulfillment'),
-    h('span',{className:'app-ver '+D},'v254'),
+    h('span',{className:'app-ver '+D},'v255'),
     // ★ v90: 현재 이 컴퓨터가 실제로 연결된 웹훅 URL의 끝 8자리를 항상 화면에 표시.
     //   "동기화가 전혀 안 된다"는 문제의 상당수가 URL이 컴퓨터마다 미묘하게 다른 경우라서
     //   (O/0 혼동 등), 메뉴 안 들어가고 스크린샷 한 장으로 두 컴퓨터를 바로 비교 가능하게 함.
@@ -5075,8 +5075,23 @@ function App(){
 
   /* Settings Page */
   const [settingsTab,setSettingsTab]=useState('sync');
+  // ★ v255: 스캔 대조(읽기 전용) — ShipStation shipped 주문 vs 웹 ScanLog를 주문번호 단위로 비교
+  const [rcDate,setRcDate]=useState(today());
+  const [rcBusy,setRcBusy]=useState(false);
+  const [rcRes,setRcRes]=useState(null);
+  const [rcErr,setRcErr]=useState('');
+  const [rcOpen,setRcOpen]=useState({});
+  const runRecon=async()=>{
+    if(!wh){setRcErr('Google Sheets URL을 먼저 설정하세요');return;}
+    setRcBusy(true);setRcErr('');setRcRes(null);setRcOpen({});
+    try{
+      const r=await fetch(wh+'?op=scanRecon&date='+encodeURIComponent(rcDate)).then(r=>r.json());
+      if(r&&r.ok)setRcRes(r);else setRcErr((r&&r.error)||'대조 실패');
+    }catch(e){setRcErr('서버에 연결하지 못했습니다: '+e.message);}
+    setRcBusy(false);
+  };
   const SettingsPage=()=>{
-    const NAV=[{id:'sync',icon:'🔗',label:'Google Sheets'},{id:'picker',icon:'👷',label:'Pickers'},{id:'tt',icon:'🎵',label:'TikTok CBT'},{id:'product',icon:'🏷️',label:'Product Master'},{id:'ss',icon:'📦',label:'ShipStation'},{id:'pin',icon:'🔐',label:'Security'},{id:'data',icon:'🗑',label:'Data'}];
+    const NAV=[{id:'sync',icon:'🔗',label:'Google Sheets'},{id:'picker',icon:'👷',label:'Pickers'},{id:'tt',icon:'🎵',label:'TikTok CBT'},{id:'product',icon:'🏷️',label:'Product Master'},{id:'ss',icon:'📦',label:'ShipStation'},{id:'recon',icon:'🧮',label:'Scan 대조'},{id:'pin',icon:'🔐',label:'Security'},{id:'data',icon:'🗑',label:'Data'}];
     const inp={background:'rgba(255,255,255,0.06)',border:'1.5px solid rgba(255,255,255,0.1)',borderRadius:10,padding:'12px 16px',color:'#E8E6FF',fontFamily:'inherit',fontSize:14,outline:'none',width:'100%',display:'block'};
     const lbl={display:'block',fontSize:12,fontWeight:600,color:'#6060A0',marginBottom:8,letterSpacing:'.02em'};
     const card={background:'#13132B',border:'1px solid rgba(255,255,255,0.07)',borderRadius:16,padding:'28px 32px'};
@@ -5139,6 +5154,51 @@ function App(){
         )
       )
     );
+
+    const ReconTab=()=>{
+      const cats=rcRes?rcRes.categories:[];
+      const tot=cats.reduce((a,c)=>({ss:a.ss+c.ssCount,log:a.log+c.logCount,os:a.os+c.onlySSCount,ol:a.ol+c.onlyLogCount,ls:a.ls+c.listScanned}),{ss:0,log:0,os:0,ol:0,ls:0});
+      const th={padding:'10px 12px',fontSize:12,fontWeight:700,color:'#8080C0',textAlign:'right',borderBottom:'1px solid rgba(255,255,255,0.08)'};
+      const td={padding:'10px 12px',fontSize:14,color:'#E8E6FF',textAlign:'right',borderBottom:'1px solid rgba(255,255,255,0.05)'};
+      const copy=(arr)=>{try{navigator.clipboard.writeText(arr.join('\n'));}catch(e){}};
+      const orderList=(c,kind,arr,total,color)=>arr.length>0&&h('div',{style:{marginTop:10}},
+        h('div',{style:{display:'flex',alignItems:'center',gap:10,marginBottom:6}},
+          h('span',{style:{fontSize:12,fontWeight:700,color}},(kind==='ss'?'ShipStation에만 있음 (웹 스캔 기록 없음) ':'웹에만 있음 (ShipStation shipped 없음) ')+total+'건'+(total>arr.length?' · 앞 '+arr.length+'건만 표시':'')),
+          h('button',{className:'btn-secondary btn-sec-dark',style:{padding:'3px 10px',fontSize:11},onClick:()=>copy(arr)},'📋 복사')),
+        h('div',{style:{fontFamily:'monospace',fontSize:12,color:'#B8B8E0',lineHeight:1.7,wordBreak:'break-all',maxHeight:160,overflowY:'auto',background:'rgba(255,255,255,0.04)',borderRadius:8,padding:'8px 12px'}},arr.join('  ')));
+      return h('div',{style:{display:'flex',flexDirection:'column',gap:24}},
+        h('div',null,h('h3',{style:{fontSize:18,fontWeight:700,color:'#E8E6FF',marginBottom:4}},'Scan 대조'),
+          h('p',{style:{fontSize:14,color:'#5050A0',lineHeight:1.7}},'ShipStation에서 발송(shipped)된 주문과, 우리 웹에 스캔으로 기록된 주문을 주문번호 단위로 비교해서 어디서 어긋났는지 보여줍니다. 아무것도 바꾸지 않는 조회 기능입니다. (TikTok CBT 제외)')),
+        h('div',{style:card},
+          h('div',{style:{display:'flex',gap:12,alignItems:'center',flexWrap:'wrap'}},
+            h('input',{type:'date',style:{...inp,width:180},value:rcDate,onChange:e=>setRcDate(e.target.value)}),
+            h('button',{className:'btn-primary',style:{padding:'10px 22px',fontSize:13},onClick:runRecon,disabled:rcBusy||!rcDate},rcBusy?'⏳ 대조 중… (최대 1분)':'🧮 ShipStation과 대조하기'),
+            rcErr&&h('span',{style:{fontSize:13,fontWeight:600,color:'#F87171'}},'⚠ '+rcErr))),
+        rcRes&&h('div',{style:card},
+          h('div',{style:{fontSize:13,color:'#8888C0',marginBottom:14}},rcRes.date+' 기준 · '+(cats.length?'':'비교할 데이터가 없습니다')),
+          cats.length>0&&h('div',{style:{overflowX:'auto'}},h('table',{style:{width:'100%',borderCollapse:'collapse',minWidth:560}},
+            h('thead',null,h('tr',null,
+              h('th',{style:{...th,textAlign:'left'}},'Category'),h('th',{style:th},'ShipStation'),h('th',{style:th},'웹 스캔기록'),h('th',{style:th},'리스트 Scanned'),h('th',{style:th},'SS에만'),h('th',{style:th},'웹에만'),h('th',{style:th},''))),
+            h('tbody',null,
+              cats.map(c=>{
+                const ok=c.onlySSCount===0&&c.onlyLogCount===0&&c.logCount===c.listScanned;
+                const drift=c.logCount!==c.listScanned;
+                const open=!!rcOpen[c.cat];
+                return [h('tr',{key:c.cat},
+                  h('td',{style:{...td,textAlign:'left',fontWeight:600}},c.cat),
+                  h('td',{style:td},c.ssCount),h('td',{style:td},c.logCount),
+                  h('td',{style:{...td,color:drift?'#FBBF24':'#E8E6FF'}},c.listScanned),
+                  h('td',{style:{...td,color:c.onlySSCount?'#F87171':'#86EFAC',fontWeight:700}},c.onlySSCount),
+                  h('td',{style:{...td,color:c.onlyLogCount?'#FBBF24':'#86EFAC',fontWeight:700}},c.onlyLogCount),
+                  h('td',{style:td},ok?h('span',{style:{color:'#86EFAC',fontWeight:700}},'✓ 일치'):h('button',{className:'btn-secondary btn-sec-dark',style:{padding:'3px 10px',fontSize:11},onClick:()=>setRcOpen(p=>({...p,[c.cat]:!p[c.cat]}))},open?'접기':'자세히'))),
+                  open&&h('tr',{key:c.cat+'-d'},h('td',{colSpan:7,style:{padding:'4px 12px 16px'}},
+                    drift&&h('div',{style:{fontSize:12,color:'#FBBF24',marginBottom:6}},'⚠ 웹 스캔기록('+c.logCount+')과 리스트 Scanned 합계('+c.listScanned+')가 다릅니다 — 리스트 카운터가 기록과 어긋나 있습니다.'),
+                    orderList(c,'ss',c.onlySS,c.onlySSCount,'#F87171'),
+                    orderList(c,'log',c.onlyLog,c.onlyLogCount,'#FBBF24')))];
+              }),
+              h('tr',{key:'tot'},h('td',{style:{...td,textAlign:'left',fontWeight:700}},'합계'),h('td',{style:{...td,fontWeight:700}},tot.ss),h('td',{style:{...td,fontWeight:700}},tot.log),h('td',{style:{...td,fontWeight:700}},tot.ls),h('td',{style:{...td,fontWeight:700}},tot.os),h('td',{style:{...td,fontWeight:700}},tot.ol),h('td',{style:td},''))))),
+          h('p',{style:{fontSize:12,color:'#6868A8',lineHeight:1.7,marginTop:14}},'※ ShipStation 기준은 해당 날짜에 수정된 shipped 주문입니다. 다른 날 발송 후 오늘 수정된 주문이 "SS에만"에 섞일 수 있습니다. "웹에만"은 수동 스캔했지만 ShipStation에서 아직 발송 처리되지 않았거나 다른 날 발송된 주문입니다.')));
+    };
 
     const SSTab=()=>h('div',{style:{display:'flex',flexDirection:'column',gap:24}},
       h('div',null,h('h3',{style:{fontSize:18,fontWeight:700,color:'#E8E6FF',marginBottom:4}},'ShipStation Integration'),h('p',{style:{fontSize:14,color:'#5050A0',lineHeight:1.7}},'Connect your ShipStation account to automatically fetch order counts by channel.')),
@@ -5387,6 +5447,7 @@ function App(){
         settingsTab==='tt'&&TTDataTab(),
         settingsTab==='product'&&ProductMasterTab(),
         settingsTab==='ss'&&SSTab(),
+        settingsTab==='recon'&&ReconTab(),
         settingsTab==='pin'&&PinTab(),
         settingsTab==='data'&&DataTab(),
       )
