@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>SK B2C Fulfillment v262</title>
+<title>SK B2C Fulfillment v263</title>
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#1A1A3E">
 <meta name="mobile-web-app-capable" content="yes">
@@ -606,10 +606,10 @@ const mergeRemoteIntoLocal=(prev,fetchedList,targetDate,pendingIds)=>{
       const newScanned=protect?Math.max(loc.scanned||0, remote.scanned||0):(remote.scanned??loc.scanned??0);
       // worker/시간값: 30초 이내 로컬 수정이 있으면 로컬 우선, 아니면 서버(다른 기기 포함) 신뢰
       const newWorker=protect?(loc.worker||remote.worker||''):(remote.worker||loc.worker||'');
-      const newPickStart=protect?(loc.pickStart||remote.pickStart||''):(remote.pickStart||loc.pickStart||'');
-      const newPickEnd=protect?(loc.pickEnd||remote.pickEnd||''):(remote.pickEnd||loc.pickEnd||'');
-      const newScanStart=protect?(loc.scanStart||remote.scanStart||''):(remote.scanStart||loc.scanStart||'');
-      const newScanEnd=protect?(loc.scanEnd||remote.scanEnd||''):(remote.scanEnd||loc.scanEnd||'');
+      const newPickStart=(protect&&loc.__clr&&loc.__clr.indexOf('pickStart')>=0)?'':(protect?(loc.pickStart||remote.pickStart||''):(remote.pickStart||loc.pickStart||''));
+      const newPickEnd=(protect&&loc.__clr&&loc.__clr.indexOf('pickEnd')>=0)?'':(protect?(loc.pickEnd||remote.pickEnd||''):(remote.pickEnd||loc.pickEnd||''));
+      const newScanStart=(protect&&loc.__clr&&loc.__clr.indexOf('scanStart')>=0)?'':(protect?(loc.scanStart||remote.scanStart||''):(remote.scanStart||loc.scanStart||''));
+      const newScanEnd=(protect&&loc.__clr&&loc.__clr.indexOf('scanEnd')>=0)?'':(protect?(loc.scanEnd||remote.scanEnd||''):(remote.scanEnd||loc.scanEnd||''));
 
       merged[idx]={
         ...loc,                    // ★ 로컬 데이터 기반 (pgNo, id 등 로컬 유지)
@@ -768,7 +768,7 @@ const TT_NOISE_RE=[
 const TT_RE_DATAROW=/^(.*?)\b([A-Za-z][A-Za-z0-9._]{1,14}(?:-[A-Za-z0-9._]{1,14}){1,3})\b\s*(\$[\d,]+\.\d{2})?\s*(\d{1,4})\s*$/;
 // ★ v130 추가: 아래 App() 안의 자동 업데이트 감지 배너가 참조하는 현재 실행 중인 버전.
 // sed로 버전을 일괄 치환할 때 title/app-ver 배지와 함께 이 값도 같이 바뀜.
-const APP_VERSION='v262';
+const APP_VERSION='v263';
 
 async function ttGetPageLines(page){
   const content=await page.getTextContent();
@@ -1625,7 +1625,7 @@ function EditModal({list,pickers,onSave,onDel,onCancel}){
       alert('⚠ 시간 값이 맞지 않습니다:\n\n'+problems.join('\n')+'\n\n시간을 다시 확인한 뒤 저장해주세요.');
       return;
     }
-    onSave({...list,...F,sku:+F.sku||0,orderCount:+F.orderCount||0,pages:+F.pages||0,scanned:+F.scanned||0,pickStart:ps,pickEnd:pe,scanStart:ss,scanEnd:se,issueQtys:issueQ,skipReason:Object.entries(issueQ).filter(([,v])=>v>0).map(([k,v])=>k+(v>1?' x'+v:'')).join(', ')||list.skipReason||''});
+    onSave({...list,...F,sku:+F.sku||0,orderCount:+F.orderCount||0,pages:+F.pages||0,scanned:+F.scanned||0,pickStart:ps,pickEnd:pe,scanStart:ss,scanEnd:se,clearFields:['pickStart','pickEnd','scanStart','scanEnd'].filter(f=>list[f]&&!String(F[f]||'').trim()),issueQtys:issueQ,skipReason:Object.entries(issueQ).filter(([,v])=>v>0).map(([k,v])=>k+(v>1?' x'+v:'')).join(', ')||list.skipReason||''});
   };
   return h('div',{className:'overlay'},
     h('div',{className:'modal-dark'},
@@ -3963,14 +3963,18 @@ function App(){
   /* edit save / delete */
   const editSave=updated=>{
     touchPending(updated.id);
+    // ★ v263: 시간 칸을 비워서 저장한 경우(기존엔 값이 있었는데 지금은 비어 있음) 서버에 '지우라'고 명시한다. (안 그러면 서버·병합이 기존 값을 되살림)
+    const clearFields=Array.isArray(updated.clearFields)?updated.clearFields:[];   // 사용자가 입력 칸을 직접 비운 항목만(변환 실패로 비는 경우는 제외)
+    updated={...updated};delete updated.clearFields;
+    const updatedL=clearFields.length?{...updated,__clr:clearFields}:updated;
     setLists(p=>p.map(l=>{
-      if(l.id===updated.id)return updated;
-      if(l.pgNo===updated.pgNo&&l.date===updated.date)return{...updated,id:l.id};
+      if(l.id===updated.id)return updatedL;
+      if(l.pgNo===updated.pgNo&&l.date===updated.date)return{...updatedL,id:l.id};
       return l;
     }));
     // ★ v82: 매니저가 Edit Pick List에서 Scanned를 직접 고친 값은 서버의 "더 큰 값 유지"
     //   보호를 건너뛰고 그대로 반영되도록 forceScanned 플래그를 함께 전송
-    sync('upsertList',{list:{...updated,forceScanned:true}});
+    sync('upsertList',{list:{...updated,forceScanned:true,clearFields:clearFields}});
     setEL(null);
   };
   const delItem=id=>{
@@ -4617,7 +4621,7 @@ function App(){
       )
     ),
     h('span',{className:'app-title '+D},'SK B2C Fulfillment'),
-    h('span',{className:'app-ver '+D},'v262'),
+    h('span',{className:'app-ver '+D},'v263'),
     // ★ v90: 현재 이 컴퓨터가 실제로 연결된 웹훅 URL의 끝 8자리를 항상 화면에 표시.
     //   "동기화가 전혀 안 된다"는 문제의 상당수가 URL이 컴퓨터마다 미묘하게 다른 경우라서
     //   (O/0 혼동 등), 메뉴 안 들어가고 스크린샷 한 장으로 두 컴퓨터를 바로 비교 가능하게 함.
