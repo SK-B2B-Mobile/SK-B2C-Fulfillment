@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>SK B2C Fulfillment v267</title>
+<title>SK B2C Fulfillment v268</title>
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#1A1A3E">
 <meta name="mobile-web-app-capable" content="yes">
@@ -262,6 +262,17 @@ button{cursor:pointer;font-family:'DM Sans',system-ui,sans-serif;transition:all 
 .sel-dark option,.sel-dark optgroup{background:#1E1E44;color:#E8E6FF}
 .ta-dark{background:rgba(255,255,255,0.07);border:1.5px solid rgba(255,255,255,0.16);border-radius:8px;padding:9px 12px;color:#E8E6FF;font-family:inherit;font-size:13px;outline:none;width:100%;resize:vertical;line-height:1.5}
 .ta-dark:focus{border-color:#5B5EF4}
+.unscan-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:26px;padding:0 10px 0 8px;margin-top:7px;border-radius:7px;border:1px solid #D8D5CB;background:#fff;color:#4A4A52;font-family:inherit;font-size:11px;font-weight:700;letter-spacing:.01em;line-height:1;white-space:nowrap;cursor:pointer;box-shadow:0 1px 1px rgba(0,0,0,.04);transition:background .15s,border-color .15s,color .15s,box-shadow .15s}
+.unscan-btn svg{flex-shrink:0;opacity:.85}
+.unscan-btn:hover{background:#F3F7F4;border-color:#00331C;color:#00331C;box-shadow:0 2px 6px rgba(0,51,28,.12)}
+.unscan-btn:active{transform:translateY(1px)}
+.unscan-btn.has{background:#FFF8EC;border-color:#EDBF78;color:#8A4B00}
+.unscan-btn.has:hover{background:#FFF1D9;border-color:#D98E1F;color:#6B3A00}
+.unscan-btn .un-n{display:inline-flex;align-items:center;justify-content:center;min-width:19px;height:17px;padding:0 6px;border-radius:9px;background:#E08A00;color:#fff;font-size:10.5px;font-weight:800;font-variant-numeric:tabular-nums}
+.unscan-btn.dark{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.2);color:#D9D9F2;box-shadow:none}
+.unscan-btn.dark:hover{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.4);color:#fff;box-shadow:none}
+.unscan-btn.dark.has{background:rgba(245,158,11,.14);border-color:rgba(245,158,11,.5);color:#FCD34D}
+.unscan-btn.dark.has:hover{background:rgba(245,158,11,.24);color:#FDE68A}
 .overlay{position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:800;display:flex;align-items:center;justify-content:center;padding:24px;backdrop-filter:blur(4px)}
 .modal-light{background:#fff;border:1.5px solid #D8D7D2;border-radius:16px;width:100%;max-width:380px;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,0.18)}
 .modal-dark{background:#1C1C40;border:1.5px solid rgba(255,255,255,0.12);border-radius:16px;width:100%;max-width:520px;box-shadow:0 20px 60px rgba(0,0,0,0.6);max-height:calc(100vh - 48px);overflow-y:auto}
@@ -768,7 +779,7 @@ const TT_NOISE_RE=[
 const TT_RE_DATAROW=/^(.*?)\b([A-Za-z][A-Za-z0-9._]{1,14}(?:-[A-Za-z0-9._]{1,14}){1,3})\b\s*(\$[\d,]+\.\d{2})?\s*(\d{1,4})\s*$/;
 // ★ v130 추가: 아래 App() 안의 자동 업데이트 감지 배너가 참조하는 현재 실행 중인 버전.
 // sed로 버전을 일괄 치환할 때 title/app-ver 배지와 함께 이 값도 같이 바뀜.
-const APP_VERSION='v267';
+const APP_VERSION='v268';
 
 async function ttGetPageLines(page){
   const content=await page.getTextContent();
@@ -1885,6 +1896,8 @@ function App(){
   const [unscanFilter,setUnscanFilter]=useState('all');
   const [unscanMsg,setUnscanMsg]=useState('');
   const unscanReq=useRef(0);
+  const unscanCache=useRef({});   // ★ v268: PG별 마지막 결과 — 다시 열면 먼저 보여주고 뒤에서 새로 받아 갱신
+  const [unscanRefreshing,setUnscanRefreshing]=useState(false);
   const [syncSt,setSS]=useState('');
   const [showPrev,setShowPrev]=useState(false);
   const [scanIn,setSI]=useState('');
@@ -4095,14 +4108,17 @@ function App(){
   const openUnscanned=async(l)=>{
     if(!l||!wh)return;
     const my=++unscanReq.current;
-    setUnscanFor(l);setUnscanData(null);setUnscanErr('');setUnscanFilter('all');setUnscanMsg('');
+    const cached=unscanCache.current[l.pgNo];
+    setUnscanFor(l);setUnscanData(cached?cached.data:null);setUnscanErr('');setUnscanFilter('all');setUnscanMsg('');setUnscanRefreshing(true);
     try{
       const r=await fetch(wh+'?op=ttUnscanned&pg='+encodeURIComponent(l.pgNo)).then(x=>x.json());
       if(my!==unscanReq.current)return;
-      if(r&&r.ok)setUnscanData(r);else setUnscanErr((r&&r.error)||'조회 실패');
-    }catch(e){if(my===unscanReq.current)setUnscanErr('네트워크 오류 — 다시 시도하세요');}
+      if(r&&r.ok){unscanCache.current[l.pgNo]={data:r,ts:Date.now()};setUnscanData(r);}
+      else if(!cached)setUnscanErr((r&&r.error)||'조회 실패');
+    }catch(e){if(my===unscanReq.current&&!cached)setUnscanErr('네트워크 오류 — 다시 시도하세요');}
+    if(my===unscanReq.current)setUnscanRefreshing(false);
   };
-  const closeUnscanned=()=>{unscanReq.current++;setUnscanFor(null);setUnscanData(null);setUnscanErr('');};
+  const closeUnscanned=()=>{unscanReq.current++;setUnscanFor(null);setUnscanData(null);setUnscanErr('');setUnscanRefreshing(false);};
   const unscanStLabel=s=>s==='in_progress'?'In Progress':s==='issue'?'Issue':'Pending';
   const unscanLines=o=>ttComputeRequiredLines({items:(o&&o.items)||[]},ttSkuSingle,ttSkuSet);
   const unscanRows=()=>{const d=unscanData;if(!d)return[];return (d.orders||[]).filter(o=>unscanFilter==='all'||o.status===unscanFilter);};
@@ -4145,11 +4161,11 @@ function App(){
     const chip=(k,label,n)=>h('button',{key:k,onClick:()=>setUnscanFilter(k),style:{fontSize:12,padding:'5px 12px',borderRadius:100,border:'1px solid '+(unscanFilter===k?'#00331C':'#DDD'),background:unscanFilter===k?'#00331C':'#fff',color:unscanFilter===k?'#fff':'#555',cursor:'pointer',fontWeight:700}},label+' '+n);
     const stColor=s=>s==='issue'?{bg:'#FFF0DC',fg:'#B45309'}:s==='in_progress'?{bg:'#FFF1CC',fg:'#8A5C00'}:{bg:'#EEE',fg:'#666'};
     return h('div',{className:'overlay',onClick:e=>{if(e.target===e.currentTarget)closeUnscanned();}},
-      h('div',{style:{background:'#fff',borderRadius:16,padding:'20px 22px',width:'min(980px,96vw)',maxHeight:'88vh',display:'flex',flexDirection:'column',boxShadow:'0 8px 32px rgba(0,0,0,0.25)',color:'#222'}},
+      h('div',{style:{background:'#fff',borderRadius:16,padding:'20px 22px',width:'min(1180px,97vw)',maxHeight:'88vh',display:'flex',flexDirection:'column',boxShadow:'0 8px 32px rgba(0,0,0,0.25)',color:'#222'}},
         h('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:6}},
-          h('div',{style:{fontWeight:800,fontSize:17}},'미스캔 주문 — '+l.pgNo+' · '+l.date),
+          h('div',{style:{display:'flex',alignItems:'baseline',gap:10}},h('div',{style:{fontWeight:800,fontSize:17}},'미스캔 주문 — '+l.pgNo+' · '+l.date),unscanRefreshing&&d&&h('span',{style:{fontSize:11.5,color:'#8A8A93',fontWeight:600}},'최신 상태로 갱신 중…')),
           h('button',{onClick:closeUnscanned,style:{fontSize:13,color:'#888',background:'none',border:'none',cursor:'pointer'}},'닫기 ✕')),
-        !d&&!unscanErr&&h('div',{style:{padding:'30px 0',textAlign:'center',color:'#888',fontSize:13}},'불러오는 중… (보관 시트까지 읽느라 몇 초 걸릴 수 있습니다)'),
+        !d&&!unscanErr&&h('div',{style:{padding:'30px 0',textAlign:'center',color:'#888',fontSize:13}},'불러오는 중… (처음 한 번은 몇 초 걸릴 수 있고, 다음부터는 바로 열립니다)'),
         unscanErr&&h('div',{style:{padding:'14px',background:'#FDEBEB',border:'1px solid #F3B4B4',borderRadius:10,color:'#A3282F',fontSize:13,fontWeight:700}},'⚠ '+unscanErr,
           h('button',{onClick:()=>openUnscanned(l),style:{marginLeft:12,fontSize:12,padding:'4px 10px',borderRadius:7,border:'1px solid #D84343',background:'#fff',color:'#A3282F',cursor:'pointer',fontWeight:700}},'다시 시도')),
         d&&h(Fragment,null,
@@ -4179,15 +4195,15 @@ function App(){
                 return Array.from({length:n}).map((_,i)=>{
                   const ln=ls[i];
                   return h('tr',{key:o.orderId+'_'+i,style:{borderTop:i===0?'1px solid #E5E2DA':'none',verticalAlign:'top'}},
-                    i===0&&h('td',{rowSpan:n,className:'mono',style:{padding:'7px 8px',fontSize:12,whiteSpace:'nowrap'}},'#'+o.orderId),
-                    i===0&&h('td',{rowSpan:n,style:{padding:'7px 8px'}},o.buyer||'—'),
+                    i===0&&h('td',{rowSpan:n,className:'mono',style:{padding:'7px 10px',fontSize:12,whiteSpace:'nowrap'}},'#'+o.orderId),
+                    i===0&&h('td',{rowSpan:n,style:{padding:'7px 10px',maxWidth:170,wordBreak:'break-word'}},o.buyer||'—'),
                     i===0&&h('td',{rowSpan:n,style:{padding:'7px 8px',whiteSpace:'nowrap'}},
                       h('span',{style:{fontWeight:700,fontSize:11,padding:'2px 8px',borderRadius:6,background:sc.bg,color:sc.fg}},unscanStLabel(o.status)),
                       o.status==='issue'&&(o.issueReason||o.issueBy)&&h('div',{style:{fontSize:11,color:'#B45309',marginTop:3}},(o.issueReason||'')+(o.issueBy?' · '+o.issueBy:''))),
-                    h('td',{className:'mono',style:{padding:'7px 8px',fontSize:11.5,color:'#555'}},ln?ln.sellerSku:'—'),
-                    h('td',{style:{padding:'7px 8px',maxWidth:320}},ln?ln.productName:'—'),
+                    h('td',{className:'mono',style:{padding:'7px 10px',fontSize:11.5,color:'#555',whiteSpace:'nowrap'}},ln?ln.sellerSku:'—'),
+                    h('td',{style:{padding:'7px 10px',minWidth:240,maxWidth:380,lineHeight:1.45}},ln?ln.productName:'—'),
                     h('td',{style:{padding:'7px 8px',textAlign:'center',fontWeight:700}},ln?ln.required:''),
-                    h('td',{className:'mono',style:{padding:'7px 8px',fontSize:11.5,color:ln&&ln.barcode?'#1D4E9B':'#BBB',wordBreak:'break-all'}},ln?(ln.barcode||'—'):'—'));
+                    h('td',{className:'mono',style:{padding:'7px 10px',fontSize:11.5,color:ln&&ln.barcode?'#1D4E9B':'#BBB',whiteSpace:'nowrap',minWidth:128,letterSpacing:'.01em'}},ln?(ln.barcode||'—'):'—'));
                 });
               }))))
         )
@@ -4418,8 +4434,13 @@ function App(){
               h('td',{className:D+' c'},
                 h('div',{style:{fontWeight:700,fontSize:15,color:(st==='complete'||(issueTotalOf(l.issueQtys)>0&&l.scanned>=reqOf(l)))?(isMgr?'#86EFAC':'#1A6A08'):(isMgr?'#fff':'#111')}},l.scanned),
                 issueTotalOf(l.issueQtys)>0&&h('div',{style:{fontSize:10,color:isMgr?'#888':'#999',fontWeight:600,marginTop:1}},'/ '+reqOf(l)+' 목표'),
-                // ★ v267: TikTok CBT — 스캔되지 않은 주문 목록(보관 시트 포함, 복사/CSV). Worker/Manager 화면 모두에서 보인다.
-                l.category==='TikTok CBT'&&h('button',{onClick:e=>{e.stopPropagation();openUnscanned(l);},title:'스캔되지 않은 주문 목록(보관 시트 포함) — 복사/CSV',style:{marginTop:4,fontSize:10.5,fontWeight:700,padding:'2px 8px',borderRadius:100,border:'1px solid '+(isMgr?'#6B6BC9':'#C4C5FF'),background:isMgr?'rgba(91,94,244,0.18)':'#F0EEFF',color:isMgr?'#C9C9FF':'#5B5EF4',cursor:'pointer',whiteSpace:'nowrap'}},'미스캔')
+                // ★ v267/v268: TikTok CBT — 스캔되지 않은 주문 목록(보관 시트 포함, 복사/CSV). 숫자는 리스트 기준 추정치(목표−스캔), 정확한 목록은 눌러서 확인.
+                l.category==='TikTok CBT'&&(()=>{const need=Math.max(0,reqOf(l)-(Number(l.scanned)||0));
+                  return h('button',{className:'unscan-btn'+(need>0?' has':'')+(isMgr?' dark':''),onClick:e=>{e.stopPropagation();openUnscanned(l);},title:'스캔되지 않은 주문 목록 보기 (보관 시트 포함 · 복사/CSV)'},
+                    h('svg',{width:12,height:12,viewBox:'0 0 16 16',fill:'none',stroke:'currentColor',strokeWidth:1.7,strokeLinecap:'round','aria-hidden':'true'},h('path',{d:'M5.5 4h8M5.5 8h8M5.5 12h8'}),h('circle',{cx:2.4,cy:4,r:.6,fill:'currentColor'}),h('circle',{cx:2.4,cy:8,r:.6,fill:'currentColor'}),h('circle',{cx:2.4,cy:12,r:.6,fill:'currentColor'})),
+                    h('span',null,'미스캔'),
+                    need>0&&h('span',{className:'un-n'},need));
+                })()
               ),
               h('td',{className:D,style:{minWidth:310}},
                 h('div',{style:{display:'grid',gridTemplateColumns:'repeat(2,minmax(150px,1fr))',gap:'6px 7px',alignItems:'start'}},
@@ -4739,7 +4760,7 @@ function App(){
       )
     ),
     h('span',{className:'app-title '+D},'SK B2C Fulfillment'),
-    h('span',{className:'app-ver '+D},'v267'),
+    h('span',{className:'app-ver '+D},'v268'),
     // ★ v90: 현재 이 컴퓨터가 실제로 연결된 웹훅 URL의 끝 8자리를 항상 화면에 표시.
     //   "동기화가 전혀 안 된다"는 문제의 상당수가 URL이 컴퓨터마다 미묘하게 다른 경우라서
     //   (O/0 혼동 등), 메뉴 안 들어가고 스크린샷 한 장으로 두 컴퓨터를 바로 비교 가능하게 함.
