@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>SK B2C Fulfillment v271</title>
+<title>SK B2C Fulfillment v272</title>
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#1A1A3E">
 <meta name="mobile-web-app-capable" content="yes">
@@ -503,7 +503,15 @@ const getSt=l=>{if(l.scanEnd)return'complete';if(l.scanStart)return'scanning';if
 //   목표는 198이 되어야, 다 채웠을 때 100%로 자연스럽게 완료 처리된다.
 const issueTotalOf=iq=>iq&&typeof iq==='object'?Object.values(iq).reduce((a,b)=>a+(Number(b)||0),0):0;
 // ★ v270: 미스캔 목록을 볼 수 있는 채널 — TikTok CBT(주문 단위 스캔) + ShipStation 채널(라벨 대비 Verified). Reshipment(IN 번호)는 ShipStation에 없어 제외.
-const UNSCAN_CATS=['TikTok CBT','Official','Official_Walmart','Moida & Hola','Moida Retail','Seeding'];
+// ★ v272: 스캔 자동 완료 — 쉽스테이션/웹 스캔이 실시간 집계되는 채널(TikTok CBT, Moida & Hola, Official)은 기존 방식,
+//   그 밖의 채널(Seeding, Reshipment, Moida Retail 등)과 메모에 Pharmacy/Calendar/누락이 있는 리스트는 피킹 종료 시 스캔 시작·종료를 자동 입력해 Complete 처리한다.
+//   (실제 스캔은 쉽스테이션에서 그대로 한다 — 웹 기록만 자동으로 채움)
+const LINKED_CATS=['TikTok CBT','Moida & Hola','Official'];
+const AUTOFIN_MEMO=/pharmacy|calendar|누락/i;
+const autoFinishDefault=(cat,memo)=>LINKED_CATS.indexOf(cat)<0||AUTOFIN_MEMO.test(memo||'');
+// 이 리스트가 자동 완료 대상인가: 명시값(true/false)이 있으면 그것, 미지정(예전 리스트)이면 '오늘 만든 연동 없는 채널'만(과거 리스트는 일괄 완료 버튼으로 확인 후 처리)
+const autoFinishEff=l=>typeof l.autoFinish==='boolean'?l.autoFinish:(LINKED_CATS.indexOf(l.category)<0&&l.date===today());
+const UNSCAN_CATS=LINKED_CATS; // ★ v272: 실시간 스캔 수가 집계되는 채널(TikTok CBT·Moida & Hola·Official)만 미스캔 버튼
 const reqOf=l=>Math.max(0,(Number(l&&l.orderCount)||0)-issueTotalOf(l&&l.issueQtys));
 // ★ v235: '피킹리스트에 없음' 사유 추가(2026-11-18 요청) — 라벨/주문은 있는데 피킹
 //   리스트(바인 로케이션 목록)에 해당 제품이 아예 없어서 피킹 자체가 불가능했던 경우.
@@ -641,6 +649,8 @@ const mergeRemoteIntoLocal=(prev,fetchedList,targetDate,pendingIds)=>{
         // ★ v269: 서버에 저장된 이슈 건수/누락건 전용 표시를 이 화면에도 반영(예전엔 이 병합이 두 값을 빼먹어서, 직접 수정한 기기 말고는 값이 안 보였다). 방금 이 화면에서 수정한 항목만 로컬 우선.
         issueQtys:protect?(loc.issueQtys||remote.issueQtys||{}):(remote.issueQtys||loc.issueQtys||{}),
         excludeScanRecon:protect?!!loc.excludeScanRecon:(remote.excludeScanRecon!==undefined?!!remote.excludeScanRecon:!!loc.excludeScanRecon),
+        // ★ v272: 스캔 자동 완료 표시(true/false/null). 방금 이 화면에서 바꾼 값은 로컬 우선
+        autoFinish:protect?(loc.autoFinish!==undefined?loc.autoFinish:(remote.autoFinish===undefined?null:remote.autoFinish)):(remote.autoFinish!==undefined?remote.autoFinish:(loc.autoFinish===undefined?null:loc.autoFinish)),
       };
     } else {
       // ── 새 항목: remote에서 추가 ──
@@ -668,6 +678,7 @@ const mergeRemoteIntoLocal=(prev,fetchedList,targetDate,pendingIds)=>{
           workerDurations:remote.workerDurations||'',
           issueQtys:remote.issueQtys||{},                       // ★ v269
           excludeScanRecon:!!remote.excludeScanRecon,           // ★ v269
+          autoFinish:remote.autoFinish===undefined?null:remote.autoFinish, // ★ v272
         });
       }
     }
@@ -786,7 +797,7 @@ const TT_NOISE_RE=[
 const TT_RE_DATAROW=/^(.*?)\b([A-Za-z][A-Za-z0-9._]{1,14}(?:-[A-Za-z0-9._]{1,14}){1,3})\b\s*(\$[\d,]+\.\d{2})?\s*(\d{1,4})\s*$/;
 // ★ v130 추가: 아래 App() 안의 자동 업데이트 감지 배너가 참조하는 현재 실행 중인 버전.
 // sed로 버전을 일괄 치환할 때 title/app-ver 배지와 함께 이 값도 같이 바뀜.
-const APP_VERSION='v271';
+const APP_VERSION='v272';
 
 async function ttGetPageLines(page){
   const content=await page.getTextContent();
@@ -1618,7 +1629,8 @@ function PinModal({onOK,onCancel}){
 function EditModal({list,pickers,onSave,onDel,onCancel}){
   const fi=iso=>{if(!iso)return'';const d=new Date(iso);const pad=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+' '+pad(d.getHours())+':'+pad(d.getMinutes())+':'+pad(d.getSeconds());};
   const pi=s=>{if(!s.trim())return null;try{return new Date(s.trim()).toISOString();}catch{return null;}};
-  const [F,setF]=useState({pgNo:list.pgNo,sku:String(list.sku||0),orderCount:String(list.orderCount||0),pages:String(list.pages||0),scanned:String(list.scanned||0),worker:list.worker||'',memo:list.memo||'',pickStart:fi(list.pickStart),pickEnd:fi(list.pickEnd),scanStart:fi(list.scanStart),scanEnd:fi(list.scanEnd),excludeScanRecon:!!list.excludeScanRecon});
+  const [F,setF]=useState({pgNo:list.pgNo,sku:String(list.sku||0),orderCount:String(list.orderCount||0),pages:String(list.pages||0),scanned:String(list.scanned||0),worker:list.worker||'',memo:list.memo||'',pickStart:fi(list.pickStart),pickEnd:fi(list.pickEnd),scanStart:fi(list.scanStart),scanEnd:fi(list.scanEnd),excludeScanRecon:!!list.excludeScanRecon,autoFinish:autoFinishEff(list)});
+  const afInit=autoFinishEff(list); // ★ v272: 저장 시 '건드리지 않았으면' 기존 미지정 상태를 그대로 둔다
   const [del2,setDel2]=useState(false);
   // ★ v178 신규: 이슈 등록 — 고객 취소/OOS/유통기한 등 출고 불가로 확정된 건을 사유별
   //   건수로 기록. 등록하면 스캔 목표(분모)가 Order Count에서 이 합계만큼 줄어든다.
@@ -1643,7 +1655,7 @@ function EditModal({list,pickers,onSave,onDel,onCancel}){
       alert('⚠ 시간 값이 맞지 않습니다:\n\n'+problems.join('\n')+'\n\n시간을 다시 확인한 뒤 저장해주세요.');
       return;
     }
-    onSave({...list,...F,sku:+F.sku||0,orderCount:+F.orderCount||0,pages:+F.pages||0,scanned:+F.scanned||0,pickStart:ps,pickEnd:pe,scanStart:ss,scanEnd:se,clearFields:['pickStart','pickEnd','scanStart','scanEnd'].filter(f=>list[f]&&!String(F[f]||'').trim()),issueQtys:issueQ,skipReason:Object.entries(issueQ).filter(([,v])=>v>0).map(([k,v])=>k+(v>1?' x'+v:'')).join(', ')||list.skipReason||''});
+    onSave({...list,...F,autoFinish:(F.autoFinish===afInit&&typeof list.autoFinish!=='boolean')?list.autoFinish:F.autoFinish,sku:+F.sku||0,orderCount:+F.orderCount||0,pages:+F.pages||0,scanned:+F.scanned||0,pickStart:ps,pickEnd:pe,scanStart:ss,scanEnd:se,clearFields:['pickStart','pickEnd','scanStart','scanEnd'].filter(f=>list[f]&&!String(F[f]||'').trim()),issueQtys:issueQ,skipReason:Object.entries(issueQ).filter(([,v])=>v>0).map(([k,v])=>k+(v>1?' x'+v:'')).join(', ')||list.skipReason||''});
   };
   return h('div',{className:'overlay'},
     h('div',{className:'modal-dark'},
@@ -1693,6 +1705,13 @@ function EditModal({list,pickers,onSave,onDel,onCancel}){
           h('label',{htmlFor:'excludeScanRecon',style:{fontSize:12,color:'#CCC',cursor:'pointer',lineHeight:1.5}},
             h('div',{style:{fontWeight:700,color:'#DDD',marginBottom:2}},'누락건 피킹 전용 (스캔 집계에서 제외)'),
             '메인 리스트에 없던 누락 제품만 모아 피킹시키는 보조 리스트인 경우 체크하세요. 스캔은 메인 리스트 쪽으로 잡히므로 이 리스트의 Scanned는 계속 0이어도 정상이며, 메인 리스트의 자동 보정이 막히지 않도록 "활성 리스트 개수" 계산에서 제외됩니다.'
+          )
+        ),
+        h('div',{style:{marginBottom:12,padding:'10px 12px',background:'rgba(107,99,255,0.08)',border:'1px solid rgba(107,99,255,0.3)',borderRadius:9,display:'flex',alignItems:'flex-start',gap:9}},
+          h('input',{type:'checkbox',id:'autoFinish',checked:!!F.autoFinish,onChange:e=>f('autoFinish',e.target.checked),style:{marginTop:2}}),
+          h('label',{htmlFor:'autoFinish',style:{fontSize:12,color:'#CCC',cursor:'pointer',lineHeight:1.5}},
+            h('div',{style:{fontWeight:700,color:'#DDD',marginBottom:2}},'스캔 자동 완료 (피킹 종료 시 스캔 시작·종료 자동 입력)'),
+            '쉽스테이션/웹 스캔 연동이 안 되는 리스트에 체크하세요. 피킹이 끝나면 Scan Start·End가 Pick End 시각으로 입력되고 Scanned가 목표(이슈 반영)로 맞춰져 Complete가 됩니다. 실제 스캔은 평소처럼 합니다. 이 리스트를 다시 스캔 단계로 돌리려면 체크를 해제하세요.'
           )
         ),
         h('div',{style:{marginBottom:12}},
@@ -1911,6 +1930,7 @@ function App(){
   const [lastScan,setLS]=useState(null);
   const [scanErr,setSE]=useState('');
   const [mf,setMF]=useState({pgNo:'',cat:'Official',sku:'',orders:'',memo:'',pages:''});
+  const [cleanOpen,setCleanOpen]=useState(false);const [cleanOff,setCleanOff]=useState({});const [cleanMsg,setCleanMsg]=useState('');const cleanArm=useRef(false); // ★ v272: Scanning 일괄 완료
   const [editId,setEId]=useState(null);
   const [np1,setNP1]=useState('');const [np2,setNP2]=useState('');const [pm,setPM]=useState('');
   const [ssKey,setSSKey]=useState(()=>localStorage.getItem('b2c18_sskey')||'');
@@ -2846,6 +2866,41 @@ function App(){
     const l=lists.find(x=>x.id===id);if(!l)return;
     if(!l.worker){alert('Please assign a picker first before starting.');return;}
     if(!l.pickStart)upd(id,{pickStart:ts()});
+  };
+  // ★ v272: 스캔 자동 완료 — 피킹이 끝난(pickEnd) 자동 완료 대상 리스트는 Scan Start·End를 Pick End 시각으로 채우고
+  //   Scanned를 목표(주문 수 − 이슈 건수)로 맞춰 Complete 처리한다. 피킹 종료가 어느 경로(작업자 카드·수동·복구)로
+  //   기록되든 여기 한 곳에서 처리된다. 같은 값을 여러 기기가 동시에 보내도 결과는 동일(멱등).
+  const finishScanAuto=l=>{
+    const t=l.pickEnd;if(!t)return;
+    const ss=(l.scanStart&&new Date(l.scanStart)<=new Date(t))?l.scanStart:t;
+    const u={...l,scanStart:ss,scanEnd:t,scanned:reqOf(l),autoFinish:true};
+    touchPending(l.id);
+    setLists(p=>p.map(x=>x.id===l.id?u:x));
+    sync('upsertList',{list:{...u,forceScanned:true}}); // 서버의 '더 큰 값 유지' 보호를 건너뛰고 목표값 그대로 반영
+  };
+  const afSeen=useRef({}); // id -> 마지막으로 맞춘 목표값. 화면을 연 뒤 이슈 건수가 바뀐 경우에만 Scanned를 다시 맞춘다
+  useEffect(()=>{
+    lists.forEach(l=>{
+      if(!l||!l.id||(l.status||'').toLowerCase()==='deleted'||!(Number(l.orderCount)>0)||!autoFinishEff(l))return;
+      const req=reqOf(l);
+      if(l.pickEnd&&!l.scanEnd){afSeen.current[l.id]=req;finishScanAuto(l);return;}
+      if(l.scanEnd&&l.autoFinish===true){
+        const seen=afSeen.current[l.id];
+        if(seen===undefined){afSeen.current[l.id]=req;return;}               // 처음 본 값은 기록만(수동으로 고친 값을 덮어쓰지 않음)
+        if(seen!==req){afSeen.current[l.id]=req;if((Number(l.scanned)||0)!==req){const u={...l,scanned:req};touchPending(l.id);setLists(p=>p.map(x=>x.id===l.id?u:x));sync('upsertList',{list:{...u,forceScanned:true}});}}
+      }
+    });
+  },[lists]);
+  // 과거 리스트/메모 기준으로 '자동 완료 후보'인데 아직 Scanning에 남아 있는 것들 (매니저가 확인 후 일괄 완료)
+  const autoCands=()=>lists.filter(l=>l&&(l.status||'').toLowerCase()!=='deleted'&&l.pickEnd&&!l.scanEnd&&(Number(l.orderCount)||0)>0&&(typeof l.autoFinish==='boolean'?l.autoFinish:(LINKED_CATS.indexOf(l.category)<0||(AUTOFIN_MEMO.test(l.memo||'')&&(Number(l.orderCount)||0)<=50))));
+  const autoCandReason=l=>typeof l.autoFinish==='boolean'?'자동 완료 체크됨':(LINKED_CATS.indexOf(l.category)<0?'채널 규칙':'메모 Pharmacy/Calendar/누락');
+  const runAutoClean=()=>{
+    const sel=autoCands().filter(l=>cleanOff[l.id]!==true);
+    if(!sel.length){setCleanMsg('선택된 리스트가 없습니다.');cleanArm.current=false;return;}
+    if(!cleanArm.current){cleanArm.current=true;setCleanMsg(sel.length+'건을 Complete로 바꿉니다(Scan Start·End = Pick End, Scanned = 목표). 같은 버튼을 한 번 더 누르면 실행됩니다.');return;}
+    cleanArm.current=false;
+    sel.forEach(l=>finishScanAuto(l));
+    setCleanMsg(sel.length+'건 완료 처리했습니다: '+sel.map(l=>l.pgNo).join(', '));
   };
   const endPick=id=>{const l=lists.find(x=>x.id===id);if(l&&l.pickStart&&!l.pickEnd)upd(id,{pickEnd:ts()});};
   const startScan=id=>{const l=lists.find(x=>x.id===id);if(l&&!l.scanStart)upd(id,{scanStart:ts()});};
@@ -3965,6 +4020,7 @@ function App(){
   };
 
   /* manager: save pick list */
+  const mfAF=()=>(mf.autoFinish===true||mf.autoFinish===false)?mf.autoFinish:autoFinishDefault(mf.cat,mf.memo); // ★ v272
   const mSave=()=>{
     if(!mf.pgNo||!mf.orders)return;
     const existing=editId?lists.find(x=>x.id===editId):null;
@@ -3983,7 +4039,8 @@ function App(){
       pgNo:mf.pgNo,category:mf.cat,sku:+mf.sku||0,orderCount:+mf.orders,pages:+mf.pages||0,
       scanned:existing?.scanned||0,pickStart:existing?.pickStart||null,pickEnd:existing?.pickEnd||null,
       scanStart:existing?.scanStart||null,scanEnd:existing?.scanEnd||null,worker:existing?.worker||'',
-      date:listDate,memo:mf.memo||''
+      date:listDate,memo:mf.memo||'',
+      autoFinish:editId?(existing?existing.autoFinish:null):mfAF() // ★ v272
     };
     touchPending(nl.id);
     setLists(p=>editId?p.map(x=>x.id===editId?nl:x):[...p,nl]);
@@ -4275,7 +4332,7 @@ function App(){
       }else{
         // ★ id = pgNo_date 고정
         const id=pgNo+'_'+listDate;
-        const nl={id,pgNo,category:s.category,sku:+s.sku||0,orderCount:s.orderCount,scanned:0,pickStart:null,pickEnd:null,scanStart:null,scanEnd:null,worker:'',date:listDate,memo:s.memo||''};
+        const nl={id,pgNo,category:s.category,sku:+s.sku||0,orderCount:s.orderCount,scanned:0,pickStart:null,pickEnd:null,scanStart:null,scanEnd:null,worker:'',date:listDate,memo:s.memo||'',autoFinish:autoFinishDefault(s.category,s.memo)};
         newLists.push(nl);
       }
     });
@@ -4614,8 +4671,9 @@ function App(){
                 // ★ v222: Picking/Scanning은 지금 실제로 작업이 진행 중인 상태라, 점이
                 //   은은하게 깜빡여서 "살아있다"는 느낌을 주도록 함(Pending/Pick Done/Complete는 정지).
                 const isLive=(st==='picking'||st==='scanning');
+                const afBadge=(l.autoFinish===true&&l.scanEnd)&&h('span',{title:'스캔 자동 완료 — 피킹 종료 시 Scan Start·End가 자동 입력됨',style:{marginLeft:6,fontSize:9,fontWeight:700,padding:'2px 6px',borderRadius:100,background:'rgba(245,158,11,0.18)',color:'#F4C15A',border:'1px solid rgba(245,158,11,0.4)',whiteSpace:'nowrap'}},'자동');
                 if(isMgr){
-                  return h('td',{className:D,style:{minWidth:100}},h('span',{className:'pill pill-status '+STC[si]+(isLive?' pill-live':'')},h('span',{className:'pill-dot'}),STL[si]));
+                  return h('td',{className:D,style:{minWidth:100}},h('span',{className:'pill pill-status '+STC[si]+(isLive?' pill-live':'')},h('span',{className:'pill-dot'}),STL[si]),afBadge);
                 }
                 const canWork=(manual||l.category==='TikTok CBT')&&l.pickEnd&&!l.scanStart;
                 const canEnd=l.pickEnd&&!l.scanEnd&&l.category!=='TikTok CBT';
@@ -4627,7 +4685,8 @@ function App(){
                     h('span',{className:'pill-st-label'},label),
                     canWork&&h('button',{className:'st-act-btn play',title:'탭하여 스캔 시작',onClick:e=>{e.stopPropagation();startScan(l.id);}},IconPlay()),
                     canEnd&&h('button',{className:'st-act-btn stop',title:'탭하여 스캔 완료 또는 OOS·취소 등 미스캔 처리',onClick:e=>{e.stopPropagation();endScan(l.id);}},IconStop())
-                  )
+                  ),
+                  afBadge
                 );
               })(),
               isMgr&&h('td',{className:D,style:{position:'sticky',right:0,zIndex:2,paddingLeft:16,boxShadow:'-6px 0 10px -3px rgba(0,0,0,0.14)',background:'#0E0E1C'}},
@@ -4795,7 +4854,7 @@ function App(){
       )
     ),
     h('span',{className:'app-title '+D},'SK B2C Fulfillment'),
-    h('span',{className:'app-ver '+D},'v271'),
+    h('span',{className:'app-ver '+D},'v272'),
     // ★ v90: 현재 이 컴퓨터가 실제로 연결된 웹훅 URL의 끝 8자리를 항상 화면에 표시.
     //   "동기화가 전혀 안 된다"는 문제의 상당수가 URL이 컴퓨터마다 미묘하게 다른 경우라서
     //   (O/0 혼동 등), 메뉴 안 들어가고 스크린샷 한 장으로 두 컴퓨터를 바로 비교 가능하게 함.
@@ -4828,11 +4887,24 @@ function App(){
       ssKey&&ssSecret&&h('button',{className:'btn-secondary btn-sec-dark',style:{padding:'5px 12px',fontSize:12,background:'rgba(16,185,129,0.15)',borderColor:'rgba(16,185,129,0.35)',color:'#10b981'},onClick:()=>{setTab('settings');fetchSSOrders();}},ssFetching?'⏳ Fetching…':'📦 SS Fetch'),
       h('button',{className:'btn-sec-dark btn-secondary',style:{padding:'5px 11px',fontSize:12},onClick:exportCSV},'Export CSV'),
       todayL.filter(l=>getSt(l)==='complete').length>0&&h('button',{className:'ab today-del',onClick:delCompleted},'Clear Completed'),
+      (()=>{const n=autoCands().length;return n>0&&h('button',{className:'btn-sec-dark btn-secondary',style:{padding:'5px 11px',fontSize:12,background:'rgba(245,158,11,0.14)',borderColor:'rgba(245,158,11,0.4)',color:'#F4C15A'},onClick:()=>{setCleanOpen(o=>!o);cleanArm.current=false;setCleanMsg('');},title:'스캔 연동이 없는 리스트 중 Scanning에 남은 것을 한 번에 완료 처리'},'⚡ Scanning 일괄 완료 ('+n+')');})(),
       todayL.length>0&&h('button',{className:'ab today-del',onClick:delAllToday},'Clear All Today'),
       lists.filter(l=>l.date!==today()&&getSt(l)==='complete').length>0&&h('button',{className:'ab today-del',onClick:delCompletedPrev},'Clear Completed (Prev Days)'),
       listFailedSyncCount>0&&h('span',{style:{fontSize:12,fontWeight:700,padding:'3px 10px',borderRadius:100,background:'#FEE2E2',color:'#B91C1C',border:'1px solid #FCA5A5'}},'⚠️ 서버 저장 재시도 중 '+listFailedSyncCount+'건'),
     )}),
     h(Clock,{dark:isMgr}),
+    (isMgr&&cleanOpen)&&h('div',{style:{background:'#17173A',borderBottom:'1px solid #262650',padding:'12px 20px'}},
+      h('div',{style:{fontWeight:700,color:'#E8E6FF',marginBottom:6,fontSize:13}},'Scanning 리스트 일괄 완료 ',h('span',{style:{fontWeight:400,color:'#9AA0D0',fontSize:12}},'· 스캔 연동이 없는 채널 / 자동 완료 체크 / 메모(Pharmacy·Calendar·누락) 리스트만 후보')),
+      autoCands().length===0?h('div',{style:{fontSize:12,color:'#9AA0D0'}},'후보가 없습니다.'):autoCands().map(l=>
+        h('label',{key:l.id,style:{display:'flex',alignItems:'center',gap:10,padding:'3px 0',fontSize:12.5,color:'#C9CDF5',cursor:'pointer'}},
+          h('input',{type:'checkbox',checked:cleanOff[l.id]!==true,onChange:e=>{const on=e.target.checked;cleanArm.current=false;setCleanOff(p=>({...p,[l.id]:!on}));}}),
+          h('span',{style:{width:110,fontFamily:'monospace'}},l.pgNo),
+          h('span',{style:{width:210}},l.date+' · '+l.category+(l.memo?' · '+l.memo:'')),
+          h('span',{style:{width:60}},reqOf(l)+'건'),
+          h('span',{style:{color:'#9AA0D0'}},autoCandReason(l)))),
+      h('div',{style:{marginTop:8,display:'flex',gap:10,alignItems:'center',flexWrap:'wrap'}},
+        h('button',{className:'btn-primary',style:{padding:'6px 14px',fontSize:12},onClick:runAutoClean},'선택한 리스트 완료 처리'),
+        h('span',{'aria-live':'polite',style:{fontSize:12,color:cleanMsg.indexOf('처리했습니다')>=0?'#86EFAC':'#F4C15A'}},cleanMsg||'처리 전에 한 번 더 확인합니다.'))),
     isMgr
       ?h('div',{className:'info-note dark'},'💡 Click any time value in the table to edit · "Clear Completed" removes done lists (data stays in Sheets) · Prev-day completed lists auto-clear ~midnight, or use "Clear Completed (Prev Days)" to do it now')
       :h('div',{style:{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'6px 20px',background:'#fff',borderBottom:'1px solid #EEEDF5'}},
@@ -5262,7 +5334,7 @@ function App(){
             CATS.map(c=>{
               const cc2=CA[c]||{bg:'#eee',tx:'#333',br:'#ccc'};
               const on=mf.cat===c;
-              return h('button',{key:c,onClick:()=>setMF(p=>({...p,cat:c})),style:{padding:'8px 16px',borderRadius:100,border:'1.5px solid '+(on?cc2.br:'rgba(255,255,255,0.12)'),background:on?cc2.bg:'transparent',color:on?cc2.tx:'#8080C0',fontWeight:on?700:500,fontSize:13,cursor:'pointer',fontFamily:'inherit'}},c);
+              return h('button',{key:c,onClick:()=>setMF(p=>({...p,cat:c,autoFinish:null})),style:{padding:'8px 16px',borderRadius:100,border:'1.5px solid '+(on?cc2.br:'rgba(255,255,255,0.12)'),background:on?cc2.bg:'transparent',color:on?cc2.tx:'#8080C0',fontWeight:on?700:500,fontSize:13,cursor:'pointer',fontFamily:'inherit'}},c);
             })
           )
         ),
@@ -5290,7 +5362,22 @@ function App(){
           ),
           h('div',{style:{padding:'28px 32px',borderBottom:'1px solid rgba(255,255,255,0.06)'}},
             h('label',{style:lbl2},'Remarks / Instructions for Workers'),
-            h('textarea',{style:{...inp2,resize:'vertical',lineHeight:1.7,minHeight:80},value:mf.memo,onChange:e=>setMF(p=>({...p,memo:e.target.value})),placeholder:'예: 오후 2시까지 완료 필요 · 취급주의 상품 포함 · 냉장보관 등…'})
+            h('textarea',{style:{...inp2,resize:'vertical',lineHeight:1.7,minHeight:80},value:mf.memo,onChange:e=>setMF(p=>({...p,memo:e.target.value,autoFinish:null})),placeholder:'예: 오후 2시까지 완료 필요 · 취급주의 상품 포함 · 냉장보관 등…'})
+          ),
+          !editId&&h('div',{style:{padding:'18px 32px',borderBottom:'1px solid rgba(255,255,255,0.06)'}},
+            h('div',{style:{border:'1px solid rgba(107,99,255,0.55)',borderRadius:12,padding:'12px 14px',background:'rgba(107,99,255,0.07)'}},
+              h('label',{style:{display:'flex',gap:10,alignItems:'flex-start',cursor:'pointer'}},
+                h('input',{type:'checkbox',checked:mfAF(),onChange:e=>setMF(p=>({...p,autoFinish:e.target.checked})),style:{marginTop:3}}),
+                h('span',null,
+                  h('span',{style:{fontWeight:700,color:'#E8E6FF',fontSize:13}},'스캔 자동 완료'),
+                  h('span',{style:{marginLeft:8,fontSize:10,fontWeight:700,padding:'1px 7px',borderRadius:100,background:'#FFF4E5',color:'#B45309'}},'NEW'),
+                  h('div',{style:{fontSize:12,color:'#8E92D0',marginTop:3,lineHeight:1.6}},'쉽스테이션/웹 스캔 연동이 안 되는 리스트: 피킹이 끝나면 스캔 시작·종료가 자동 입력되어 Complete 됩니다. (스캔은 평소처럼 합니다)')
+                )
+              ),
+              (()=>{const m=mfAF()&&!(mf.autoFinish===true||mf.autoFinish===false);
+                const why=LINKED_CATS.indexOf(mf.cat)<0?'이 채널은 스캔 연동이 없어 자동으로 켜졌습니다':'메모에 Pharmacy / Calendar / 누락이 있어 자동으로 켜졌습니다';
+                return m&&h('div',{style:{fontSize:11.5,color:'#F4C15A',margin:'6px 0 0 26px'}},why);})()
+            )
           ),
           h('div',{style:{padding:'20px 32px',display:'flex',justifyContent:'space-between',alignItems:'center',background:'rgba(255,255,255,0.02)'}},
             h('div',{style:{fontSize:12,color:'#3030A0',lineHeight:1.6}},'💡 Picker는 작업자가 직접 배정합니다.'),
