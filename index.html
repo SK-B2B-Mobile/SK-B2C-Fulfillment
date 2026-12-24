@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>SK B2C Fulfillment v274</title>
+<title>SK B2C Fulfillment v275</title>
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#1A1A3E">
 <meta name="mobile-web-app-capable" content="yes">
@@ -800,7 +800,7 @@ const TT_NOISE_RE=[
 const TT_RE_DATAROW=/^(.*?)\b([A-Za-z][A-Za-z0-9._]{1,14}(?:-[A-Za-z0-9._]{1,14}){1,3})\b\s*(\$[\d,]+\.\d{2})?\s*(\d{1,4})\s*$/;
 // ★ v130 추가: 아래 App() 안의 자동 업데이트 감지 배너가 참조하는 현재 실행 중인 버전.
 // sed로 버전을 일괄 치환할 때 title/app-ver 배지와 함께 이 값도 같이 바뀜.
-const APP_VERSION='v274';
+const APP_VERSION='v275';
 
 async function ttGetPageLines(page){
   const content=await page.getTextContent();
@@ -1760,9 +1760,12 @@ function skuImgSized(u,w){
   const url=String(u||'');
   return /[?&]sz=w\d+/.test(url)?url.replace(/([?&]sz=)w\d+/,'$1w'+w):url;
 }
-function SkuThumb({url,size,onZoom}){
+function SkuThumb({url,size,onZoom,onAdd}){
   const [bad,setBad]=useState(false);
   const sz=size||56;
+  if((!url||bad)&&onAdd){ // ★ v275: 매니저 모드 — 그림 없는 칸을 누르면 바로 등록 창이 열린다
+    return h('button',{type:'button',onMouseDown:e=>e.preventDefault(),onClick:onAdd,title:'그림 등록하기',style:{width:sz,height:sz,borderRadius:8,border:'1px dashed #8B7FD6',background:'#F5F2FF',color:'#5B45B8',fontSize:10,fontWeight:700,lineHeight:'13px',display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',textAlign:'center',flexShrink:0,cursor:'pointer',padding:0,fontFamily:'inherit'}},h('span',{style:{fontSize:18,lineHeight:'18px'}},'＋'),'그림 등록');
+  }
   if(!url||bad){
     return h('div',{title:'등록된 그림 없음',style:{width:sz,height:sz,borderRadius:8,border:'1px dashed #D5D1C6',background:'#F4F2EC',color:'#A8A395',fontSize:10,lineHeight:'12px',display:'flex',alignItems:'center',justifyContent:'center',textAlign:'center',flexShrink:0}},'그림\n없음');
   }
@@ -1787,6 +1790,137 @@ function SkuZoom({url,label,onClose}){
         : h('img',{src:skuImgSized(url,1000),alt:'',referrerPolicy:'no-referrer',onError:()=>setBad(true),style:{display:'block',maxWidth:'100%',maxHeight:'70vh',borderRadius:8,margin:'0 auto'}}),
       label&&h('div',{style:{marginTop:8,fontSize:12.5,fontWeight:700,textAlign:'center',color:'#333',wordBreak:'break-all'}},label),
       h('div',{style:{marginTop:4,fontSize:11,textAlign:'center',color:'#999'}},'아무 곳이나 누르면 닫힙니다 (스캔은 계속 가능)')
+    )
+  );
+}
+
+/* ══════ ★ v275: 상품 그림 등록 창 (매니저) — 사진 선택/붙여넣기/끌어놓기 → 800px JPEG로 줄여 서버(드라이브)에 저장 ══════ */
+function skuResizeToJpegB64(file,maxSide){
+  return new Promise((resolve,reject)=>{
+    const url=URL.createObjectURL(file);
+    const img=new Image();
+    img.onload=()=>{
+      try{
+        let w=img.naturalWidth,hh=img.naturalHeight;
+        if(!w||!hh){URL.revokeObjectURL(url);reject(new Error('사진 크기를 읽지 못했습니다'));return;}
+        const k=Math.min(1,maxSide/Math.max(w,hh));
+        const cw=Math.max(1,Math.round(w*k)),ch=Math.max(1,Math.round(hh*k));
+        const c=document.createElement('canvas');c.width=cw;c.height=ch;
+        const ctx=c.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,cw,ch);ctx.drawImage(img,0,0,cw,ch);
+        const data=c.toDataURL('image/jpeg',0.85);
+        URL.revokeObjectURL(url);
+        resolve({b64:data.split(',')[1]||'',preview:data,w:cw,h:ch});
+      }catch(e){URL.revokeObjectURL(url);reject(e);}
+    };
+    img.onerror=()=>{URL.revokeObjectURL(url);reject(new Error('이 파일은 사진으로 열 수 없습니다'));};
+    img.src=url;
+  });
+}
+function SkuImagePanel({wh,skus,images,orders,progress,expandLines,initialSku,onSaved,onClose}){
+  const [sku,setSku]=useState(initialSku||'');
+  const [q,setQ]=useState(initialSku||'');
+  const [pic,setPic]=useState(null);       // {b64,preview,w,h}
+  const [busy,setBusy]=useState(false);
+  const [msg,setMsg]=useState(null);       // {ok,text}
+  const fileRef=useRef(null);
+  // 오늘(미완료) 주문에 들어 있는데 그림이 없는 상품 — 많이 나가는 것부터
+  const info=React.useMemo(()=>{
+    const cnt={},names={};
+    (orders||[]).forEach(o=>{
+      const p=progress&&progress[o.orderId];
+      if(p&&(p.status==='completed'||p.status==='issue'))return;
+      let ls=[];try{ls=expandLines(o);}catch(e){ls=[];}
+      const seen=new Set();
+      ls.forEach(l=>{
+        if(!l.sellerSku)return;
+        if(!names[l.sellerSku]&&l.productName)names[l.sellerSku]=l.productName;
+        if(seen.has(l.sellerSku))return;seen.add(l.sellerSku);
+        cnt[l.sellerSku]=(cnt[l.sellerSku]||0)+1;
+      });
+    });
+    return {cnt,names};
+  },[orders,progress]);
+  const missing=Object.keys(info.cnt).filter(k=>!images[k]).sort((a,b)=>info.cnt[b]-info.cnt[a]||a.localeCompare(b));
+  const ql=q.trim().toLowerCase();
+  const sugg=(ql.length>=2&&ql!==sku.toLowerCase())?(skus||[]).filter(k=>k.toLowerCase().includes(ql)).slice(0,8):[];
+  const pick=k=>{setSku(k);setQ(k);setPic(null);setMsg(null);};
+  const loadFile=async f=>{
+    if(!f)return;
+    if(!/^image\//.test(f.type||'')){setMsg({ok:false,text:'사진 파일(JPG, PNG 등)만 올릴 수 있습니다'});return;}
+    try{setBusy(true);setMsg(null);const r=await skuResizeToJpegB64(f,800);setPic(r);}
+    catch(e){setPic(null);setMsg({ok:false,text:'사진을 읽지 못했습니다: '+e.message});}
+    finally{setBusy(false);}
+  };
+  useEffect(()=>{
+    const onPaste=e=>{
+      const its=(e.clipboardData&&e.clipboardData.items)||[];
+      for(let i=0;i<its.length;i++){
+        if(its[i].kind==='file'&&/^image\//.test(its[i].type)){const f=its[i].getAsFile();if(f){e.preventDefault();loadFile(f);}return;}
+      }
+    };
+    window.addEventListener('paste',onPaste);
+    return()=>window.removeEventListener('paste',onPaste);
+  },[]);
+  const save=async()=>{
+    if(!sku||!pic||busy)return;
+    setBusy(true);setMsg(null);
+    const pin=lsGet(LS.PIN,DEF_PIN);
+    const r=await syncDataAwait(wh,'skuImageUpload',{sku,b64:pic.b64,pin},60000);
+    setBusy(false);
+    if(r&&r.ok&&r.url){
+      onSaved(sku,r.url);
+      const idx=missing.indexOf(sku);
+      const rest=missing.filter(k=>k!==sku);const next=idx>=0?(rest[idx]||rest[0]||null):null; // 목록에서 눌러 올린 경우 다음 상품으로 자동 이동
+      setPic(null);
+      if(next){setSku(next);setQ(next);setMsg({ok:true,text:'✓ '+sku+' 저장됨 — 다음 상품으로 넘어왔습니다'});}
+      else setMsg({ok:true,text:'✓ '+sku+' 저장됨'});
+    }else{
+      setMsg({ok:false,text:'저장 실패: '+((r&&r.error)||'알 수 없는 오류')+(r&&r.error&&/permission|authorization|권한|DriveApp/i.test(r.error)?' (Apps Script에서 setupSkuImages를 한 번 실행해 권한을 허용해야 합니다)':'')});
+    }
+  };
+  const cur=sku?images[sku]:'';
+  const S={card:{background:'#fff',borderRadius:14,color:'#222',fontFamily:'inherit'},lab:{fontSize:11,fontWeight:700,color:'#777',marginBottom:5,textTransform:'uppercase',letterSpacing:'.03em'}};
+  return h('div',{style:{...S.card,padding:'18px 20px',width:'100%',maxWidth:760,boxSizing:'border-box'}},
+    h('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:12}},
+      h('div',{style:{fontSize:17,fontWeight:800}},'📷 상품 그림 등록'),
+      onClose&&h('button',{onClick:onClose,style:{border:'1px solid #DDD',background:'#fff',borderRadius:8,padding:'5px 12px',cursor:'pointer',fontSize:12,fontFamily:'inherit'}},'닫기')
+    ),
+    h('div',{style:{display:'flex',gap:18,flexWrap:'wrap'}},
+      h('div',{style:{flex:'1 1 300px',minWidth:260}},
+        h('div',{style:S.lab},'1. 상품 선택 (SKU)'),
+        h('div',{style:{position:'relative',marginBottom:10}},
+          h('input',{value:q,onChange:e=>{setQ(e.target.value);setSku('');setPic(null);setMsg(null);},placeholder:'SKU를 입력하세요 (예: MECUS05-GC)',style:{width:'100%',boxSizing:'border-box',padding:'10px 12px',border:'1.5px solid #D5D1C6',borderRadius:9,fontSize:14,fontFamily:'inherit'}}),
+          sugg.length>0&&h('div',{style:{position:'absolute',left:0,right:0,top:'100%',background:'#fff',border:'1px solid #D5D1C6',borderRadius:9,marginTop:2,zIndex:5,boxShadow:'0 6px 18px rgba(0,0,0,.12)',maxHeight:240,overflowY:'auto'}},
+            sugg.map(k=>h('div',{key:k,onClick:()=>pick(k),style:{padding:'8px 12px',fontSize:13,cursor:'pointer',borderBottom:'1px solid #F0EEE8',display:'flex',justifyContent:'space-between',gap:8}},h('span',{className:'mono'},k),h('span',{style:{fontSize:11,color:images[k]?'#2E8B57':'#B45309'}},images[k]?'그림 있음':'그림 없음')))
+          )
+        ),
+        sku&&h('div',{style:{fontSize:12.5,color:'#555',marginBottom:10,lineHeight:1.5}},
+          h('b',null,sku),info.names[sku]?' · '+String(info.names[sku]).slice(0,90):'',
+          h('div',{style:{marginTop:2,color:cur?'#2E8B57':'#B45309',fontWeight:700}},cur?'현재 그림이 등록되어 있습니다 (새로 올리면 교체됩니다)':'아직 그림이 없습니다')
+        ),
+        cur&&h('img',{src:skuImgSized(cur,200),alt:'',referrerPolicy:'no-referrer',style:{width:96,height:96,objectFit:'cover',borderRadius:8,border:'1px solid #E5E2DA',marginBottom:10,display:'block'}}),
+        h('div',{style:S.lab},'오늘 주문 중 그림 없는 상품 ('+missing.length+'개)'),
+        h('div',{style:{maxHeight:210,overflowY:'auto',border:'1px solid #EEE9DD',borderRadius:9}},
+          missing.length===0?h('div',{style:{padding:'12px',fontSize:12.5,color:'#2E8B57'}},'✓ 오늘 주문 상품은 모두 그림이 있습니다')
+          :missing.slice(0,80).map(k=>h('div',{key:k,onClick:()=>pick(k),style:{padding:'7px 10px',fontSize:12.5,cursor:'pointer',borderBottom:'1px solid #F4F1EA',background:k===sku?'#F1ECFF':'#fff',display:'flex',justifyContent:'space-between',gap:8}},
+            h('span',{className:'mono',style:{fontWeight:k===sku?800:500}},k),h('span',{style:{color:'#999',fontSize:11}},info.cnt[k]+'건')))
+        )
+      ),
+      h('div',{style:{flex:'1 1 300px',minWidth:260}},
+        h('div',{style:S.lab},'2. 사진 올리기'),
+        h('div',{
+          onDragOver:e=>{e.preventDefault();},
+          onDrop:e=>{e.preventDefault();const f=e.dataTransfer&&e.dataTransfer.files&&e.dataTransfer.files[0];if(f)loadFile(f);},
+          onClick:()=>{if(fileRef.current)fileRef.current.click();},
+          style:{border:'2px dashed '+(sku?'#8B7FD6':'#D5D1C6'),borderRadius:12,background:sku?'#FAF8FF':'#F7F6F2',minHeight:190,display:'flex',alignItems:'center',justifyContent:'center',textAlign:'center',cursor:'pointer',padding:12,boxSizing:'border-box'}},
+          pic?h('img',{src:pic.preview,alt:'',style:{maxWidth:'100%',maxHeight:240,borderRadius:8}})
+             :h('div',{style:{fontSize:13,color:'#777',lineHeight:1.7}},busy?'사진 처리 중…':h('span',null,'여기를 눌러 사진 선택',h('br'),'또는 사진을 끌어다 놓기',h('br'),'또는 ',h('b',null,'Ctrl+V'),' 로 붙여넣기'))
+        ),
+        h('input',{ref:fileRef,type:'file',accept:'image/*',style:{display:'none'},onChange:e=>{const f=e.target.files&&e.target.files[0];e.target.value='';loadFile(f);}}),
+        pic&&h('div',{style:{fontSize:11,color:'#888',marginTop:6}},'저장 크기 '+pic.w+'×'+pic.h+'px'),
+        h('button',{disabled:!sku||!pic||busy,onClick:save,style:{marginTop:12,width:'100%',padding:'12px',borderRadius:10,border:'none',background:(!sku||!pic||busy)?'#CFCBE0':'#5B45B8',color:'#fff',fontSize:14.5,fontWeight:800,cursor:(!sku||!pic||busy)?'default':'pointer',fontFamily:'inherit'}},busy?'처리 중…':(sku?sku+' 그림 저장':'먼저 상품을 선택하세요')),
+        msg&&h('div',{style:{marginTop:10,fontSize:12.5,fontWeight:600,color:msg.ok?'#1E6B3A':'#B91C1C',background:msg.ok?'#E3F6E8':'#FDECEC',borderRadius:8,padding:'8px 10px',lineHeight:1.5}},msg.text)
+      )
     )
   );
 }
@@ -1998,6 +2132,7 @@ function App(){
   const [ttOrders,setTtOrders]=useState([]);           // 서버에 저장된 오늘자 주문 목록
   const [ttSkuSingle,setTtSkuSingle]=useState({});      // sellerSku -> barcode
   const [ttSkuSet,setTtSkuSet]=useState({});            // setSku -> [{componentSku,qty,productName,status}]
+  const skuKnownList=React.useMemo(()=>Array.from(new Set(Object.keys(ttSkuSingle).concat(Object.keys(ttSkuSet)))).sort(),[ttSkuSingle,ttSkuSet]); // ★ v275: 그림 등록 창의 SKU 검색용
   const [ttProgress,setTtProgress]=useState({});        // orderId -> {status,lineScanned,scannedTrackingIds,...}
   // ★ v97: 방금 로컬에서 갱신한 orderId를 보호하기 위한 맵 (pollTT 참고)
   // ★ v131 구조 변경: 값이 단순 타임스탬프(Date.now())였던 것을
@@ -2249,6 +2384,7 @@ function App(){
   const [ttCurrentOrder,setTtCurrentOrder]=useState(null); // 현재 검수 중인 주문 (라벨 스캔 후)
   const [skuImg,setSkuImg]=useState({});      // ★ v274: SKU -> 그림 주소 (SkuImage 시트)
   const [imgZoom,setImgZoom]=useState(null);  // ★ v274: 확대해서 보는 그림 {url,label}
+  const [imgModal,setImgModal]=useState(null); // ★ v275: 그림 등록 창 {sku}
   const [ttLabelIn,setTtLabelIn]=useState('');
   const [ttItemIn,setTtItemIn]=useState('');
   const [pickAssigns,setPickAssigns]=useState([]); // [{id,pgNo,date,category,worker,pages,pickStart,pickEnd}]
@@ -4915,7 +5051,7 @@ function App(){
       )
     ),
     h('span',{className:'app-title '+D},'SK B2C Fulfillment'),
-    h('span',{className:'app-ver '+D},'v274'),
+    h('span',{className:'app-ver '+D},'v275'),
     // ★ v90: 현재 이 컴퓨터가 실제로 연결된 웹훅 URL의 끝 8자리를 항상 화면에 표시.
     //   "동기화가 전혀 안 된다"는 문제의 상당수가 URL이 컴퓨터마다 미묘하게 다른 경우라서
     //   (O/0 혼동 등), 메뉴 안 들어가고 스크린샷 한 장으로 두 컴퓨터를 바로 비교 가능하게 함.
@@ -5211,6 +5347,8 @@ function App(){
           !ttCurrentOrder&&h('div',{style:{fontSize:10.5,color:'#888',marginTop:8,display:'flex',alignItems:'center',gap:5}},'⌨️ 스캐너가 자동으로 입력됩니다 — 별도 클릭 필요 없음')
         ),
         // ★ v172: ttAlert 표시는 위(작업자 선택 여부 무관)로 옮겨서 여기선 중복 제거
+        imgModal&&h('div',{onClick:e=>{if(e.target===e.currentTarget)setImgModal(null);},style:{position:'fixed',inset:0,background:'rgba(0,0,0,.55)',zIndex:9998,display:'flex',alignItems:'flex-start',justifyContent:'center',padding:'4vh 12px',overflowY:'auto'}},
+          h(SkuImagePanel,{wh,skus:skuKnownList,images:skuImg,orders:ttOrders,progress:ttProgress,expandLines:o=>ttComputeRequiredLines(o,ttSkuSingle,ttSkuSet),initialSku:imgModal.sku,onSaved:(k,u)=>setSkuImg(m=>({...m,[k]:u})),onClose:()=>setImgModal(null)})),
         imgZoom&&ttCurrentOrder&&h(SkuZoom,{url:imgZoom.url,label:imgZoom.label,onClose:()=>setImgZoom(null)}),
         ttCurrentOrder&&h('div',{style:{background:'#fff',border:'1px solid #E5E2DA',borderRadius:16,padding:'1.4rem',boxShadow:'0 2px 10px rgba(0,0,0,.05)',marginBottom:12}},
           h('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'baseline',marginBottom:10}},
@@ -5241,7 +5379,7 @@ function App(){
             h('div',{style:{marginBottom:8}},'✓ 모든 제품이 이미 필요 수량만큼 스캔되어 있습니다 (레이블 재파싱으로 수량이 바로잡힌 경우 등). 완료 처리만 하면 됩니다.'),
             h('button',{onClick:ttForceCompleteSatisfiedOrder,style:{fontSize:11.5,padding:'6px 12px',borderRadius:7,border:'1px solid #2E8B57',background:'#fff',color:'#1E6B3A',cursor:'pointer',fontWeight:700}},'✓ 완료 처리')
           ),
-          // ★ v274: 세트 주문이면 구성품마다 작은 그림(클릭하면 확대)과 얇은 안내 줄을 보여준다. 단품 주문 화면은 예전과 똑같다.
+          // ★ v274: 세트 주문이면 얇은 안내 줄을 보여준다. ★ v275: 그림은 단품 주문에도 보인다(없는 칸은 회색, 매니저는 눌러서 등록).
           (()=>{
             const ls=ttCurrentOrder.lines||[];
             if(!ls.some(l=>l.isSet))return null;
@@ -5263,7 +5401,7 @@ function App(){
             )),
             h('tbody',null,ttCurrentOrder.lines.map((l,i)=>h('tr',{key:i,style:{borderBottom:'1px solid #EEE'}},
               h('td',{style:{padding:'8px 6px',maxWidth:220}},
-                ttCurrentOrder.lines.some(x=>x.isSet)?h('div',{style:{display:'flex',alignItems:'center',gap:10}},h(SkuThumb,{key:l.sellerSku+'|'+(skuImg[l.sellerSku]||''),url:skuImg[l.sellerSku],size:56,onZoom:u=>setImgZoom({url:u,label:l.sellerSku+' · '+l.productName})}),h('div',{style:{minWidth:0}},l.productName)):l.productName,l.manualQty>0&&h('span',{style:{marginLeft:6,fontSize:9,fontWeight:700,color:'#B45309',background:'#FFF0DC',padding:'1px 6px',borderRadius:4}},'⚠ manual×'+l.manualQty)),
+                h('div',{style:{display:'flex',alignItems:'center',gap:10}},h(SkuThumb,{key:l.sellerSku+'|'+(skuImg[l.sellerSku]||''),url:skuImg[l.sellerSku],size:56,onZoom:u=>setImgZoom({url:u,label:l.sellerSku+' · '+l.productName}),onAdd:isMgr?()=>setImgModal({sku:l.sellerSku}):null}),h('div',{style:{minWidth:0}},l.productName)),l.manualQty>0&&h('span',{style:{marginLeft:6,fontSize:9,fontWeight:700,color:'#B45309',background:'#FFF0DC',padding:'1px 6px',borderRadius:4}},'⚠ manual×'+l.manualQty)),
               h('td',{className:'mono',style:{padding:'8px 6px',fontSize:11,color:'#555'}},l.sellerSku),
               h('td',{className:'mono',style:{padding:'8px 6px',fontSize:11,color:l.barcode?'#1D4E9B':'#BBB',wordBreak:'break-all'}},l.barcode||'—'), // ★ v267
               h('td',{style:{padding:'8px 6px',textAlign:'center',fontWeight:700}},l.scanned+'/'+l.required),
@@ -5483,10 +5621,15 @@ function App(){
     setRcBusy(false);
   };
   const SettingsPage=()=>{
-    const NAV=[{id:'sync',icon:'🔗',label:'Google Sheets'},{id:'picker',icon:'👷',label:'Pickers'},{id:'tt',icon:'🎵',label:'TikTok CBT'},{id:'product',icon:'🏷️',label:'Product Master'},{id:'ss',icon:'📦',label:'ShipStation'},{id:'recon',icon:'🧮',label:'Scan 대조'},{id:'pin',icon:'🔐',label:'Security'},{id:'data',icon:'🗑',label:'Data'}];
+    const NAV=[{id:'sync',icon:'🔗',label:'Google Sheets'},{id:'picker',icon:'👷',label:'Pickers'},{id:'tt',icon:'🎵',label:'TikTok CBT'},{id:'product',icon:'🏷️',label:'Product Master'},{id:'ss',icon:'📦',label:'ShipStation'},{id:'img',icon:'📷',label:'상품 그림'},{id:'recon',icon:'🧮',label:'Scan 대조'},{id:'pin',icon:'🔐',label:'Security'},{id:'data',icon:'🗑',label:'Data'}];
     const inp={background:'rgba(255,255,255,0.06)',border:'1.5px solid rgba(255,255,255,0.1)',borderRadius:10,padding:'12px 16px',color:'#E8E6FF',fontFamily:'inherit',fontSize:14,outline:'none',width:'100%',display:'block'};
     const lbl={display:'block',fontSize:12,fontWeight:600,color:'#6060A0',marginBottom:8,letterSpacing:'.02em'};
     const card={background:'#13132B',border:'1px solid rgba(255,255,255,0.07)',borderRadius:16,padding:'28px 32px'};
+
+    const ImgTab=()=>h('div',{style:{display:'flex',flexDirection:'column',gap:18}},
+      h('div',null,h('h3',{style:{fontSize:18,fontWeight:700,color:'#E8E6FF',marginBottom:4}},'상품 그림'),h('p',{style:{fontSize:14,color:'#5050A0',lineHeight:1.7}},'올린 사진은 구글 드라이브(SK_B2C_SkuImages 폴더)에 저장되고 Scan Station 주문 화면에 바로 나옵니다. 같은 SKU에 다시 올리면 교체됩니다. 등록된 그림 '+Object.keys(skuImg).length+'개.')),
+      h(SkuImagePanel,{wh,skus:skuKnownList,images:skuImg,orders:ttOrders,progress:ttProgress,expandLines:o=>ttComputeRequiredLines(o,ttSkuSingle,ttSkuSet),initialSku:'',onSaved:(k,u)=>setSkuImg(m=>({...m,[k]:u}))})
+    );
 
     const SyncTab=()=>h('div',{style:{display:'flex',flexDirection:'column',gap:24}},
       h('div',null,h('h3',{style:{fontSize:18,fontWeight:700,color:'#E8E6FF',marginBottom:4}},'Google Sheets Sync'),h('p',{style:{fontSize:14,color:'#5050A0',lineHeight:1.7}},'Connect to Google Apps Script to auto-sync all pick list data in real-time.')),
@@ -5894,6 +6037,7 @@ function App(){
         settingsTab==='tt'&&TTDataTab(),
         settingsTab==='product'&&ProductMasterTab(),
         settingsTab==='ss'&&SSTab(),
+        settingsTab==='img'&&ImgTab(),
         settingsTab==='recon'&&ReconTab(),
         settingsTab==='pin'&&PinTab(),
         settingsTab==='data'&&DataTab(),
