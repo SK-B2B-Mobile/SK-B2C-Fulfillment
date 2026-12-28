@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>SK B2C Fulfillment v281</title>
+<title>SK B2C Fulfillment v282</title>
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#1A1A3E">
 <meta name="mobile-web-app-capable" content="yes">
@@ -507,18 +507,39 @@ const issueTotalOf=iq=>iq&&typeof iq==='object'?Object.values(iq).reduce((a,b)=>
 //   그 밖의 채널(Seeding, Reshipment, Moida Retail 등)과 메모에 Pharmacy/Calendar/누락이 있는 리스트는 피킹 종료 시 스캔 시작·종료를 자동 입력해 Complete 처리한다.
 //   (실제 스캔은 쉽스테이션에서 그대로 한다 — 웹 기록만 자동으로 채움)
 const LINKED_CATS=['TikTok CBT','Moida & Hola','Official'];
-const AUTOFIN_MEMO=/pharmacy|award|calendar|누락/i; // ★ v281: Awards BOX 추가(PG00006550 같은 AwardsBOX 리스트가 자동 완료 대상에서 빠져 있었음)
+const AUTOFIN_MEMO=/pharmacy|award|calendar|누락/i; // ★ v282: Awards BOX 추가(PG00006550 같은 AwardsBOX 리스트가 자동 완료 대상에서 빠져 있었음)
 const autoFinishDefault=(cat,memo)=>LINKED_CATS.indexOf(cat)<0||AUTOFIN_MEMO.test(memo||'');
 // 이 리스트가 자동 완료 대상인가: 명시값(true/false)이 있으면 그것, 미지정(예전 리스트)이면 '오늘 만든 연동 없는 채널'만(과거 리스트는 일괄 완료 버튼으로 확인 후 처리)
 const autoFinishEff=l=>typeof l.autoFinish==='boolean'?l.autoFinish:(LINKED_CATS.indexOf(l.category)<0&&l.date===today());
 const UNSCAN_CATS=LINKED_CATS; // ★ v272: 실시간 스캔 수가 집계되는 채널(TikTok CBT·Moida & Hola·Official)만 미스캔 버튼
 // ★ v273: 주문 수 0인 '누락건 피킹 전용'(스캔 집계 제외) 리스트도 자동 완료 대상이다(예전엔 주문 수가 1 이상이어야 해서 PG00006510 같은 누락건이 Pick Done에 남았다).
 //   그 외 리스트는 예전처럼 주문 수가 1 이상일 때만(비어 있는 리스트가 실수로 완료되지 않도록).
-// ★ v281: 자동 완료가 '명시적으로 켜진'(autoFinish===true) 리스트는 주문 수가 0이어도 대상이다.
+// ★ v282: 자동 완료가 '명시적으로 켜진'(autoFinish===true) 리스트는 주문 수가 0이어도 대상이다.
 //   행사 제품(Pharmacy·AwardsBOX·누락 건)은 주문이 메인 리스트에 이미 포함돼 있어 주문 수·Scanned가 0이고 피킹만 따로 한다 —
 //   예전엔 주문 수 0이면 제외돼 PG00006551 같은 리스트가 Pick Done에 남았다. (피킹 종료 시각이 있어야만 완료하므로 빈 리스트가 실수로 완료되지는 않는다)
 const afEligible=l=>!!l&&((Number(l.orderCount)||0)>0||l.excludeScanRecon===true||l.autoFinish===true);
 const reqOf=l=>Math.max(0,(Number(l&&l.orderCount)||0)-issueTotalOf(l&&l.issueQtys));
+// ★ v282: 주문 수 0인 '행사 리스트'(Pharmacy·AwardsBOX·누락 건 — 주문이 메인 리스트에 이미 포함돼 피킹만 따로 한다)의 스캔 시작·종료는
+//   메인 리스트의 스캔 구간을 따라간다(만든 시각 없음). 반환: null(대기) | {scanStart} (스캔 시작만) | {scanStart,scanEnd} (완료)
+//   규칙: 스캔 시작 = max(메인 스캔 시작, 이 리스트 피킹 종료) / 스캔 종료 = 메인 스캔 종료.
+//   메인이 이미 피킹 종료 이전에 끝났거나, 같은 날·채널에 메인이 없으면 예전처럼 피킹 종료 시각으로 즉시 완료(시작=종료=Pick End).
+const followMainPlan=(f,all)=>{
+  const pe=f&&f.pickEnd?new Date(f.pickEnd).getTime():NaN; if(isNaN(pe))return null;
+  const mains=(all||[]).filter(x=>x&&x.id!==f.id&&x.date===f.date&&x.category===f.category&&(x.status||'').toLowerCase()!=='deleted'
+    &&(Number(x.orderCount)||0)>0&&x.autoFinish!==true&&!x.excludeScanRecon&&!AUTOFIN_MEMO.test(x.memo||''));
+  if(!mains.length)return {scanStart:f.pickEnd,scanEnd:f.pickEnd};
+  const starts=mains.map(x=>x.scanStart?new Date(x.scanStart).getTime():NaN).filter(n=>!isNaN(n));
+  const ended=mains.every(x=>x.scanEnd&&!isNaN(new Date(x.scanEnd).getTime()));
+  if(ended){
+    const mEnd=Math.max.apply(null,mains.map(x=>new Date(x.scanEnd).getTime()));
+    if(mEnd<=pe)return {scanStart:f.pickEnd,scanEnd:f.pickEnd};            // 메인이 먼저 끝남 → 피킹 종료 시각으로 즉시 완료
+    const mStart=starts.length?Math.min.apply(null,starts):pe;
+    const st=Math.max(mStart,pe);
+    return {scanStart:new Date(st).toISOString(),scanEnd:new Date(mEnd).toISOString()};
+  }
+  if(!starts.length)return null;                                           // 메인이 아직 스캔을 시작하지 않음 → 대기(Pick Done)
+  return {scanStart:new Date(Math.max(Math.min.apply(null,starts),pe)).toISOString()};
+};
 // ★ v235: '피킹리스트에 없음' 사유 추가(2026-11-18 요청) — 라벨/주문은 있는데 피킹
 //   리스트(바인 로케이션 목록)에 해당 제품이 아예 없어서 피킹 자체가 불가능했던 경우.
 const ISSUE_REASONS=['OOS','NF (Not Found)','EXP (Expiry Issue)','Customer Cancel','Not in Picking List'];
@@ -640,7 +661,7 @@ const mergeRemoteIntoLocal=(prev,fetchedList,targetDate,pendingIds)=>{
 
       merged[idx]={
         ...loc,                    // ★ 로컬 데이터 기반 (pgNo, id 등 로컬 유지)
-        // ★ v281: 방금 이 화면에서 고친 항목(3분 보호)은 주문 수·SKU·페이지도 로컬 값 우선 — 저장이 서버에 반영되기 전에 도착한 옛 폴링 결과가 고친 값을 옛 값(85/1001)으로 되돌렸다가 다시 돌아오던 문제
+        // ★ v282: 방금 이 화면에서 고친 항목(3분 보호)은 주문 수·SKU·페이지도 로컬 값 우선 — 저장이 서버에 반영되기 전에 도착한 옛 폴링 결과가 고친 값을 옛 값(85/1001)으로 되돌렸다가 다시 돌아오던 문제
         orderCount:protect?(loc.orderCount||remote.orderCount||0):(remote.orderCount||loc.orderCount||0),
         sku:protect?(loc.sku||remote.sku||0):(remote.sku||loc.sku||0),
         pages:protect?(loc.pages||remote.pages||0):(remote.pages||loc.pages||0),
@@ -804,7 +825,7 @@ const TT_NOISE_RE=[
 const TT_RE_DATAROW=/^(.*?)\b([A-Za-z][A-Za-z0-9._]{1,14}(?:-[A-Za-z0-9._]{1,14}){1,3})\b\s*(\$[\d,]+\.\d{2})?\s*(\d{1,4})\s*$/;
 // ★ v130 추가: 아래 App() 안의 자동 업데이트 감지 배너가 참조하는 현재 실행 중인 버전.
 // sed로 버전을 일괄 치환할 때 title/app-ver 배지와 함께 이 값도 같이 바뀜.
-const APP_VERSION='v281';
+const APP_VERSION='v282';
 
 async function ttGetPageLines(page){
   const content=await page.getTextContent();
@@ -3185,7 +3206,21 @@ function App(){
     lists.forEach(l=>{
       if(!l||!l.id||(l.status||'').toLowerCase()==='deleted'||!afEligible(l)||!autoFinishEff(l))return;
       const req=reqOf(l);
-      if(l.pickEnd&&!l.scanEnd){afSeen.current[l.id]=req;finishScanAuto(l);return;}
+      if(l.pickEnd&&!l.scanEnd){
+        afSeen.current[l.id]=req;
+        if((Number(l.orderCount)||0)===0&&l.autoFinish===true){ // ★ v282: 주문 수 0 행사 리스트는 메인의 스캔 구간을 따라간다
+          const plan=followMainPlan(l,lists); if(!plan)return;
+          if(plan.scanEnd){
+            const u={...l,scanStart:plan.scanStart,scanEnd:plan.scanEnd,scanned:req,autoFinish:true};
+            touchPending(l.id);setLists(p=>p.map(x=>x.id===l.id?u:x));sync('upsertList',{list:{...u,forceScanned:true}});
+          }else if(!l.scanStart){
+            const u={...l,scanStart:plan.scanStart};
+            touchPending(l.id);setLists(p=>p.map(x=>x.id===l.id?u:x));sync('upsertList',{list:u});
+          }
+          return;
+        }
+        finishScanAuto(l);return;
+      }
       if(l.scanEnd&&l.autoFinish===true){
         const seen=afSeen.current[l.id];
         if(seen===undefined){afSeen.current[l.id]=req;return;}               // 처음 본 값은 기록만(수동으로 고친 값을 덮어쓰지 않음)
@@ -5159,7 +5194,7 @@ function App(){
       )
     ),
     h('span',{className:'app-title '+D},'SK B2C Fulfillment'),
-    h('span',{className:'app-ver '+D},'v281'),
+    h('span',{className:'app-ver '+D},'v282'),
     // ★ v90: 현재 이 컴퓨터가 실제로 연결된 웹훅 URL의 끝 8자리를 항상 화면에 표시.
     //   "동기화가 전혀 안 된다"는 문제의 상당수가 URL이 컴퓨터마다 미묘하게 다른 경우라서
     //   (O/0 혼동 등), 메뉴 안 들어가고 스크린샷 한 장으로 두 컴퓨터를 바로 비교 가능하게 함.
