@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>SK B2C Fulfillment v282</title>
+<title>SK B2C Fulfillment v283</title>
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#1A1A3E">
 <meta name="mobile-web-app-capable" content="yes">
@@ -507,19 +507,19 @@ const issueTotalOf=iq=>iq&&typeof iq==='object'?Object.values(iq).reduce((a,b)=>
 //   그 밖의 채널(Seeding, Reshipment, Moida Retail 등)과 메모에 Pharmacy/Calendar/누락이 있는 리스트는 피킹 종료 시 스캔 시작·종료를 자동 입력해 Complete 처리한다.
 //   (실제 스캔은 쉽스테이션에서 그대로 한다 — 웹 기록만 자동으로 채움)
 const LINKED_CATS=['TikTok CBT','Moida & Hola','Official'];
-const AUTOFIN_MEMO=/pharmacy|award|calendar|누락/i; // ★ v282: Awards BOX 추가(PG00006550 같은 AwardsBOX 리스트가 자동 완료 대상에서 빠져 있었음)
+const AUTOFIN_MEMO=/pharmacy|award|calendar|누락/i; // ★ v283: Awards BOX 추가(PG00006550 같은 AwardsBOX 리스트가 자동 완료 대상에서 빠져 있었음)
 const autoFinishDefault=(cat,memo)=>LINKED_CATS.indexOf(cat)<0||AUTOFIN_MEMO.test(memo||'');
 // 이 리스트가 자동 완료 대상인가: 명시값(true/false)이 있으면 그것, 미지정(예전 리스트)이면 '오늘 만든 연동 없는 채널'만(과거 리스트는 일괄 완료 버튼으로 확인 후 처리)
 const autoFinishEff=l=>typeof l.autoFinish==='boolean'?l.autoFinish:(LINKED_CATS.indexOf(l.category)<0&&l.date===today());
 const UNSCAN_CATS=LINKED_CATS; // ★ v272: 실시간 스캔 수가 집계되는 채널(TikTok CBT·Moida & Hola·Official)만 미스캔 버튼
 // ★ v273: 주문 수 0인 '누락건 피킹 전용'(스캔 집계 제외) 리스트도 자동 완료 대상이다(예전엔 주문 수가 1 이상이어야 해서 PG00006510 같은 누락건이 Pick Done에 남았다).
 //   그 외 리스트는 예전처럼 주문 수가 1 이상일 때만(비어 있는 리스트가 실수로 완료되지 않도록).
-// ★ v282: 자동 완료가 '명시적으로 켜진'(autoFinish===true) 리스트는 주문 수가 0이어도 대상이다.
+// ★ v283: 자동 완료가 '명시적으로 켜진'(autoFinish===true) 리스트는 주문 수가 0이어도 대상이다.
 //   행사 제품(Pharmacy·AwardsBOX·누락 건)은 주문이 메인 리스트에 이미 포함돼 있어 주문 수·Scanned가 0이고 피킹만 따로 한다 —
 //   예전엔 주문 수 0이면 제외돼 PG00006551 같은 리스트가 Pick Done에 남았다. (피킹 종료 시각이 있어야만 완료하므로 빈 리스트가 실수로 완료되지는 않는다)
 const afEligible=l=>!!l&&((Number(l.orderCount)||0)>0||l.excludeScanRecon===true||l.autoFinish===true);
 const reqOf=l=>Math.max(0,(Number(l&&l.orderCount)||0)-issueTotalOf(l&&l.issueQtys));
-// ★ v282: 주문 수 0인 '행사 리스트'(Pharmacy·AwardsBOX·누락 건 — 주문이 메인 리스트에 이미 포함돼 피킹만 따로 한다)의 스캔 시작·종료는
+// ★ v283: 주문 수 0인 '행사 리스트'(Pharmacy·AwardsBOX·누락 건 — 주문이 메인 리스트에 이미 포함돼 피킹만 따로 한다)의 스캔 시작·종료는
 //   메인 리스트의 스캔 구간을 따라간다(만든 시각 없음). 반환: null(대기) | {scanStart} (스캔 시작만) | {scanStart,scanEnd} (완료)
 //   규칙: 스캔 시작 = max(메인 스캔 시작, 이 리스트 피킹 종료) / 스캔 종료 = 메인 스캔 종료.
 //   메인이 이미 피킹 종료 이전에 끝났거나, 같은 날·채널에 메인이 없으면 예전처럼 피킹 종료 시각으로 즉시 완료(시작=종료=Pick End).
@@ -661,7 +661,7 @@ const mergeRemoteIntoLocal=(prev,fetchedList,targetDate,pendingIds)=>{
 
       merged[idx]={
         ...loc,                    // ★ 로컬 데이터 기반 (pgNo, id 등 로컬 유지)
-        // ★ v282: 방금 이 화면에서 고친 항목(3분 보호)은 주문 수·SKU·페이지도 로컬 값 우선 — 저장이 서버에 반영되기 전에 도착한 옛 폴링 결과가 고친 값을 옛 값(85/1001)으로 되돌렸다가 다시 돌아오던 문제
+        // ★ v283: 방금 이 화면에서 고친 항목(3분 보호)은 주문 수·SKU·페이지도 로컬 값 우선 — 저장이 서버에 반영되기 전에 도착한 옛 폴링 결과가 고친 값을 옛 값(85/1001)으로 되돌렸다가 다시 돌아오던 문제
         orderCount:protect?(loc.orderCount||remote.orderCount||0):(remote.orderCount||loc.orderCount||0),
         sku:protect?(loc.sku||remote.sku||0):(remote.sku||loc.sku||0),
         pages:protect?(loc.pages||remote.pages||0):(remote.pages||loc.pages||0),
@@ -825,7 +825,7 @@ const TT_NOISE_RE=[
 const TT_RE_DATAROW=/^(.*?)\b([A-Za-z][A-Za-z0-9._]{1,14}(?:-[A-Za-z0-9._]{1,14}){1,3})\b\s*(\$[\d,]+\.\d{2})?\s*(\d{1,4})\s*$/;
 // ★ v130 추가: 아래 App() 안의 자동 업데이트 감지 배너가 참조하는 현재 실행 중인 버전.
 // sed로 버전을 일괄 치환할 때 title/app-ver 배지와 함께 이 값도 같이 바뀜.
-const APP_VERSION='v282';
+const APP_VERSION='v283';
 
 async function ttGetPageLines(page){
   const content=await page.getTextContent();
@@ -2828,9 +2828,7 @@ function App(){
             ]);
             if(rpm&&rpm.ok)setProductMaster(rpm.products||[]);
             if(rpi&&rpi.ok){
-              const byPg={};
-              filterRecentDeleted(rpi.issues).forEach(x=>{(byPg[x.pgNo]=byPg[x.pgNo]||[]).push(x);});
-              setPickIssues(prev=>{Object.keys(prev).forEach(pg=>{(prev[pg]||[]).forEach(e=>{if(String(e.id).indexOf('temp_')===0)(byPg[pg]=byPg[pg]||[]).push(e);});});return byPg;});
+              setPickIssues(prev=>mergeIssuesFromServer(prev,rpi.issues)); // ★ v283: 방금 등록·수정한 이슈 보존
             }
           }catch(e){console.warn('productMaster/pickIssues poll error',e);}
           // ★ v190 신규: Supplies — 서플라이 재고(품목/보유량)도 버전 변경 시 함께 갱신
@@ -3208,7 +3206,7 @@ function App(){
       const req=reqOf(l);
       if(l.pickEnd&&!l.scanEnd){
         afSeen.current[l.id]=req;
-        if((Number(l.orderCount)||0)===0&&l.autoFinish===true){ // ★ v282: 주문 수 0 행사 리스트는 메인의 스캔 구간을 따라간다
+        if((Number(l.orderCount)||0)===0&&l.autoFinish===true){ // ★ v283: 주문 수 0 행사 리스트는 메인의 스캔 구간을 따라간다
           const plan=followMainPlan(l,lists); if(!plan)return;
           if(plan.scanEnd){
             const u={...l,scanStart:plan.scanStart,scanEnd:plan.scanEnd,scanned:req,autoFinish:true};
@@ -3520,17 +3518,36 @@ function App(){
     m.forEach((t,k)=>{if(now-t>90000)m.delete(k);});
     return (list||[]).filter(x=>!m.has(x.id));
   };
+  // ★ v283: 방금 등록·수정한 이슈를 폴링 결과가 지워버리던 문제 수정.
+  //   원인: 이슈 등록 직전에 시작된 목록 요청의 응답이 등록 완료 '뒤에' 도착하면(서버가 느릴 때 흔함) 그 응답에는 새 이슈가 없고,
+  //   화면은 임시(temp_) 항목만 보존해서 이미 진짜 id로 바뀐 새 이슈가 사라졌다가 15초 뒤 다음 폴링에서 다시 나타났다.
+  //   → 90초 동안은 '방금 등록한 항목'을 서버 목록에 없어도 유지하고(서버에 보이면 서버 값 사용), '방금 수정한 수량·사유'도 서버 값 위에 덮어 보여준다.
+  const recentAddedIssues=useRef(new Map());   // id -> {entry, ts}
+  const recentEditedIssues=useRef(new Map());  // id -> {qty, reason, ts}
+  const mergeIssuesFromServer=(prev,serverList)=>{
+    const now=Date.now(),ra=recentAddedIssues.current,re=recentEditedIssues.current;
+    ra.forEach((v,k)=>{if(now-v.ts>90000)ra.delete(k);});
+    re.forEach((v,k)=>{if(now-v.ts>90000)re.delete(k);});
+    const byPg={},seen=new Set();
+    filterRecentDeleted(serverList).forEach(x=>{
+      seen.add(x.id);
+      const ed=re.get(x.id);
+      (byPg[x.pgNo]=byPg[x.pgNo]||[]).push(ed?{...x,qty:ed.qty,reason:ed.reason}:x);
+    });
+    Object.keys(prev||{}).forEach(pg=>{(prev[pg]||[]).forEach(e=>{if(String(e.id).indexOf('temp_')===0)(byPg[pg]=byPg[pg]||[]).push(e);});});
+    ra.forEach((v,id)=>{
+      if(seen.has(id)){ra.delete(id);return;}                 // 서버 목록에 나타남 — 이제 서버 값 사용
+      if(recentDeletedIssues.current.has(id))return;
+      const pg=v.entry.pgNo; const list=byPg[pg]=byPg[pg]||[];
+      if(!list.some(e=>e.id===id))list.push(v.entry);
+    });
+    return byPg;
+  };
   const refreshPickIssues=async()=>{
     try{
       const rpi=await fetch(wh+'?op=pickIssues&_='+Date.now()).then(r=>r.json());
       if(rpi&&rpi.ok){
-        const byPg={};
-        filterRecentDeleted(rpi.issues).forEach(x=>{(byPg[x.pgNo]=byPg[x.pgNo]||[]).push(x);});
-        setPickIssues(prev=>{
-          // 아직 서버에 올라가는 중인 임시(temp_) 항목은 유지
-          Object.keys(prev).forEach(pg=>{(prev[pg]||[]).forEach(e=>{if(String(e.id).indexOf('temp_')===0)(byPg[pg]=byPg[pg]||[]).push(e);});});
-          return byPg;
-        });
+        setPickIssues(prev=>mergeIssuesFromServer(prev,rpi.issues));
       }
     }catch(e){console.warn('refreshPickIssues error',e);}
   };
@@ -3543,6 +3560,7 @@ function App(){
     pendingPickIssueAdds.current.set(tempId,new Promise(res=>{resolvePending=res;}));
     const res=await syncDataAwait(wh,'addPickIssue',{pgNo,date,sku:product.sku,productName:product.productName,barcode:product.barcode,qty,reason,worker,assignId},20000);
     if(res&&res.ok){
+      recentAddedIssues.current.set(res.id,{entry:{...entry,id:res.id},ts:Date.now()}); // ★ v283
       setPickIssues(p=>({...p,[pgNo]:(p[pgNo]||[]).map(e=>e.id===tempId?{...e,id:res.id}:e)}));
       resolvePending(res.id);
     }else{
@@ -3590,8 +3608,10 @@ function App(){
     const prev=pickIssues[pgNo]||[];
     setPickIssues(p=>({...p,[pgNo]:(p[pgNo]||[]).map(e=>e.id===en.id?{...e,qty,reason}:e)})); // 낙관적 반영
     setPiEditingId(null);
+    recentEditedIssues.current.set(en.id,{qty,reason,ts:Date.now()}); // ★ v283
     const res=await syncDataAwait(wh,'updatePickIssue',{id:en.id,qty,reason},20000);
     if(!res||!res.ok){
+      recentEditedIssues.current.delete(en.id);
       setPickIssues(p=>({...p,[pgNo]:prev}));
       alert('⚠ 수정 실패: '+((res&&res.error)||'서버 오류'));
     }
@@ -5194,7 +5214,7 @@ function App(){
       )
     ),
     h('span',{className:'app-title '+D},'SK B2C Fulfillment'),
-    h('span',{className:'app-ver '+D},'v282'),
+    h('span',{className:'app-ver '+D},'v283'),
     // ★ v90: 현재 이 컴퓨터가 실제로 연결된 웹훅 URL의 끝 8자리를 항상 화면에 표시.
     //   "동기화가 전혀 안 된다"는 문제의 상당수가 URL이 컴퓨터마다 미묘하게 다른 경우라서
     //   (O/0 혼동 등), 메뉴 안 들어가고 스크린샷 한 장으로 두 컴퓨터를 바로 비교 가능하게 함.
